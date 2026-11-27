@@ -68,7 +68,8 @@ func (d *Dispatcher) releaseReservation(workerID, jobID, why string) {
 }
 
 // updateReservations reserves a worker for each starving big job, in the given
-// (priority) order. A job starves when it has waited for reserveAfter and fits
+// (priority) order. Small jobs may still backfill a reserved worker (see
+// mayBackfill), big ones never do. A job starves when it has waited for reserveAfter and fits
 // no unreserved worker on its free resources. Only jobs that are big for the
 // worker (more than half of its vCPUs or memory) reserve it, and jobs that fit
 // no worker even when idle reserve nothing. The caller holds d.mu.
@@ -77,13 +78,17 @@ func (d *Dispatcher) updateReservations(sorted []*v1.BuildJob) {
 		return
 	}
 	now := d.now()
+	queued := make(map[string]*v1.BuildJob, len(sorted))
+	for _, job := range sorted {
+		queued[job.JobID] = job
+	}
 	for _, job := range sorted {
 		d.noteEnqueued(job.JobID)
 		waited := now.Sub(d.enqueuedAt[job.JobID])
 		if waited < d.reserveAfter || d.hasReservation(job.JobID) {
 			continue
 		}
-		held := d.reservedWorkers("")
+		held := d.reservedWorkers("", queued)
 		if w, _ := d.registry.FindBestIdleWorkerExcluding(job, held); w != nil {
 			continue // fits right now; dispatched in this pass
 		}
@@ -106,15 +111,19 @@ func (d *Dispatcher) hasReservation(jobID string) bool {
 	return false
 }
 
-// reservedWorkers returns the workers held for jobs other than jobID.
-func (d *Dispatcher) reservedWorkers(jobID string) map[string]bool {
+// reservedWorkers returns the workers held for jobs other than jobID, with
+// the queued job each is held for.
+func (d *Dispatcher) reservedWorkers(jobID string, queued map[string]*v1.BuildJob) map[string]*v1.BuildJob {
 	if len(d.reservations) == 0 {
 		return nil
 	}
-	held := make(map[string]bool, len(d.reservations))
+	held := make(map[string]*v1.BuildJob, len(d.reservations))
 	for wid, jid := range d.reservations {
-		if jid != jobID {
-			held[wid] = true
+		if jid == jobID {
+			continue
+		}
+		if job := queued[jid]; job != nil {
+			held[wid] = job
 		}
 	}
 	return held

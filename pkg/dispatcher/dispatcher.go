@@ -234,7 +234,7 @@ func (d *Dispatcher) DispatchNext(_ context.Context) (string, *v1.BuildJob, erro
 			d.queue.RemoveJob(job.JobID)
 			continue
 		}
-		worker, _ := d.registry.FindBestIdleWorkerExcluding(job, d.reservedWorkers(job.JobID))
+		worker, _ := d.registry.FindBestIdleWorkerExcluding(job, d.reservedWorkers(job.JobID, queued))
 		if worker != nil {
 			poppedJob := d.queue.RemoveJob(job.JobID)
 			if poppedJob == nil {

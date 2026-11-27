@@ -420,9 +420,10 @@ func (r *WorkerRegistry) FindBestIdleWorker(job *v1.BuildJob) (*v1.WorkerHeartbe
 	return r.FindBestIdleWorkerExcluding(job, nil)
 }
 
-// FindBestIdleWorkerExcluding is FindBestIdleWorker that never returns a
-// worker in the excluded set (workers held for a reserved job).
-func (r *WorkerRegistry) FindBestIdleWorkerExcluding(job *v1.BuildJob, excluded map[string]bool) (*v1.WorkerHeartbeat, float64) {
+// FindBestIdleWorkerExcluding is FindBestIdleWorker that returns a worker held
+// for a reserved job (held maps worker ID to that job) only when the job may
+// backfill it, see mayBackfill.
+func (r *WorkerRegistry) FindBestIdleWorkerExcluding(job *v1.BuildJob, held map[string]*v1.BuildJob) (*v1.WorkerHeartbeat, float64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -431,7 +432,10 @@ func (r *WorkerRegistry) FindBestIdleWorkerExcluding(job *v1.BuildJob, excluded 
 	bestScore := -1.0
 
 	for _, w := range r.workers {
-		if excluded[w.WorkerID] || !r.isWorkerEligible(w, job, now) {
+		if !r.isWorkerEligible(w, job, now) {
+			continue
+		}
+		if reserved := held[w.WorkerID]; reserved != nil && !mayBackfill(w, job, reserved) {
 			continue
 		}
 
@@ -514,14 +518,14 @@ func (r *WorkerRegistry) CanEverFit(workerID string, job *v1.BuildJob) bool {
 // the free resources anywhere: among the workers the job fits when idle, is
 // big for (see isBigFor) and that are not excluded, the one running the fewest jobs, then the one with
 // the most free vCPUs, then the lowest ID. It returns "" when none exists.
-func (r *WorkerRegistry) FindReservableWorker(job *v1.BuildJob, excluded map[string]bool) string {
+func (r *WorkerRegistry) FindReservableWorker(job *v1.BuildJob, excluded map[string]*v1.BuildJob) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	now := time.Now()
 	var best *WorkerRecord
 	for _, w := range r.workers {
-		if excluded[w.WorkerID] || !isBigFor(w, job) || !r.fitsWhenIdle(w, job, now) {
+		if excluded[w.WorkerID] != nil || !isBigFor(w, job) || !r.fitsWhenIdle(w, job, now) {
 			continue
 		}
 		if best == nil || reservePreferred(w, best) {
@@ -541,6 +545,29 @@ func isBigFor(w *WorkerRecord, job *v1.BuildJob) bool {
 	hw := &w.Hardware
 	return int64(job.Resources.VCPUs)*2 > int64(hw.TotalVCPUs) ||
 		job.Resources.MemoryMB*2 > hw.TotalMemoryMB
+}
+
+// mayBackfill reports whether job may start on a worker held for the reserved
+// job without delaying it. Big jobs never backfill. A small job may start when
+// the small jobs on the worker plus the new one leave room for the reserved
+// job's request in both vCPUs and memory: the big jobs running now are then
+// the only thing the reserved job waits for. A worker that does not advertise
+// its capacity is not backfilled.
+func mayBackfill(w *WorkerRecord, job, reserved *v1.BuildJob) bool {
+	hw := &w.Hardware
+	if !advertisesCapacity(hw) || isBigFor(w, job) {
+		return false
+	}
+	vcpus, mem := job.Resources.Effective()
+	for _, a := range w.Allocations {
+		if int64(a.vcpus)*2 > int64(hw.TotalVCPUs) || a.memoryMB*2 > hw.TotalMemoryMB {
+			continue // a big job: it leaves before the reserved one starts
+		}
+		vcpus += a.vcpus
+		mem += a.memoryMB
+	}
+	rVCPUs, rMem := reserved.Resources.Effective()
+	return vcpus <= hw.TotalVCPUs-rVCPUs && mem <= hw.TotalMemoryMB-rMem
 }
 
 func reservePreferred(a, b *WorkerRecord) bool {
