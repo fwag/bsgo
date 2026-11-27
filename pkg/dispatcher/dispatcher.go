@@ -326,41 +326,59 @@ func (d *Dispatcher) reapReason(jobID, workerID string, dead bool, now time.Time
 		workerID, now.Sub(d.registry.LastSeen(workerID)).Round(time.Second), d.workerTTL, reported)
 }
 
-// ReapStaleJobs checks for dead workers or restarted workers, aborts unacknowledged jobs, and re-enqueues them.
+// reapDecision decides whether a dispatched job must be taken back and why.
+// The job of a dead or restarted worker is judged by worthReaping. Any other
+// job that the worker never acknowledged (see UnacknowledgedDispatches) and
+// that no status reported as running is a lost dispatch.
+func (d *Dispatcher) reapDecision(jobID, wid string, dead, restarted, unacked bool, now time.Time) (string, bool) {
+	if (dead || restarted) && d.worthReaping(jobID, wid, dead, now) {
+		return d.reapReason(jobID, wid, dead, now), true
+	}
+	if _, running := d.running[jobID]; unacked && !running {
+		return fmt.Sprintf("worker %s never acknowledged job: dispatched %s ago, later heartbeats do not list it",
+			wid, now.Sub(d.dispatchedAt[jobID]).Round(time.Second)), true
+	}
+	return "", false
+}
+
+// ReapStaleJobs takes back the jobs of dead or restarted workers and the
+// dispatches a worker never acknowledged, aborts them, and re-enqueues them.
 func (d *Dispatcher) ReapStaleJobs(now time.Time) []ReapedJob {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	dead, restarted := d.staleJobWorkers(now)
-	if len(dead) == 0 && len(restarted) == 0 {
-		return nil
-	}
+	unacked := d.registry.UnacknowledgedDispatches(now)
 
 	var reaped []ReapedJob
 	for jobID, wid := range d.jobWorkers {
-		if !dead[wid] && !restarted[wid] {
-			continue
-		}
 		job := d.dispatchedJobs[jobID]
-		if job == nil || !d.worthReaping(jobID, wid, dead[wid], now) {
+		if job == nil {
 			continue
 		}
-
-		reason := d.reapReason(jobID, wid, dead[wid], now)
-		delete(d.dispatchedJobs, jobID)
-		delete(d.jobWorkers, jobID)
-		delete(d.dispatchedAt, jobID)
-		buildKey := fmt.Sprintf("%s:%s:%s:%s", job.Project, job.Package, job.Target, job.Architecture)
-		delete(d.activeBuilds, buildKey)
-
-		d.registry.ReleaseJobResources(wid, jobID, nil)
-
-		d.signalAbort(jobID, "WORKER_LEASE_EXPIRED")
-		d.queue.Push(job)
+		reason, ok := d.reapDecision(jobID, wid, dead[wid], restarted[wid], unacked[jobID] == wid, now)
+		if !ok {
+			continue
+		}
+		d.requeueDispatched(jobID, wid, job)
 		reaped = append(reaped, ReapedJob{BuildJob: job, WorkerID: wid, Reason: reason})
 	}
 
 	return reaped
+}
+
+// requeueDispatched forgets the dispatch of a job and puts it back in the queue.
+func (d *Dispatcher) requeueDispatched(jobID, wid string, job *v1.BuildJob) {
+	delete(d.dispatchedJobs, jobID)
+	delete(d.jobWorkers, jobID)
+	delete(d.dispatchedAt, jobID)
+	buildKey := fmt.Sprintf("%s:%s:%s:%s", job.Project, job.Package, job.Target, job.Architecture)
+	delete(d.activeBuilds, buildKey)
+
+	d.registry.ReleaseJobResources(wid, jobID, nil)
+
+	d.signalAbort(jobID, "WORKER_LEASE_EXPIRED")
+	d.queue.Push(job)
 }
 
 func (d *Dispatcher) sendJobToWorker(workerID string, job *v1.BuildJob) error {

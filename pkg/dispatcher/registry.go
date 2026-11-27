@@ -13,6 +13,11 @@ import (
 // that the worker is taken to have dropped the job (the watchdog requeues it).
 const pendingAckTimeout = 2 * time.Minute
 
+// lostDispatchMargin is how long after a dispatch a heartbeat must have been
+// applied for its missing job to count as evidence that the worker never got
+// the job: an earlier heartbeat may simply have left before the job arrived.
+const lostDispatchMargin = 15 * time.Second
+
 // jobAllocation is the capacity a dispatched job claims on a worker. It is
 // pending until a heartbeat of the worker lists the job: before that the
 // availability the heartbeat reports does not yet include the job.
@@ -25,7 +30,10 @@ type jobAllocation struct {
 
 type WorkerRecord struct {
 	v1.WorkerHeartbeat
-	LastSeen          time.Time
+	LastSeen time.Time
+	// appliedAt is when the last heartbeat that updated the worker's state
+	// arrived; a heartbeat overtaken by a newer one only moves LastSeen.
+	appliedAt         time.Time
 	ConsecutiveErrors int
 	QuarantineUntil   time.Time
 	Allocations       map[string]jobAllocation
@@ -114,6 +122,7 @@ func (r *WorkerRegistry) UpdateHeartbeat(hb v1.WorkerHeartbeat) bool {
 		r.workers[hb.WorkerID] = &WorkerRecord{
 			WorkerHeartbeat: hb,
 			LastSeen:        r.now(),
+			appliedAt:       r.now(),
 			noAvailability:  legacy,
 		}
 		return true
@@ -130,6 +139,7 @@ func (r *WorkerRegistry) UpdateHeartbeat(hb v1.WorkerHeartbeat) bool {
 	w.silenceLogged, w.statusLogged = false, false
 	w.WorkerHeartbeat = hb
 	w.LastSeen = now
+	w.appliedAt = now
 	w.noAvailability = legacy
 	acknowledgeAllocations(w)
 	return true
@@ -414,6 +424,29 @@ func (r *WorkerRegistry) FindStaleOrResetWorkers(now time.Time) (deadWorkers, id
 		}
 	}
 	return deadWorkers, idleResetWorkers
+}
+
+// UnacknowledgedDispatches returns, as job ID to worker ID, the jobs that no
+// heartbeat of a live worker has listed within pendingAckTimeout of their
+// dispatch although the worker sent heartbeats well after it: the worker
+// never received them. Silent workers are left to FindStaleOrResetWorkers.
+func (r *WorkerRegistry) UnacknowledgedDispatches(now time.Time) map[string]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	lost := make(map[string]string)
+	for wid, w := range r.workers {
+		if now.Sub(w.LastSeen) > r.ttl {
+			continue
+		}
+		for jobID, a := range w.Allocations {
+			if !a.acknowledged && now.Sub(a.dispatched) > pendingAckTimeout &&
+				w.appliedAt.Sub(a.dispatched) > lostDispatchMargin {
+				lost[jobID] = wid
+			}
+		}
+	}
+	return lost
 }
 
 func (r *WorkerRegistry) FindBestIdleWorker(job *v1.BuildJob) (*v1.WorkerHeartbeat, float64) {
