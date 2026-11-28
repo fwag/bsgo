@@ -172,15 +172,13 @@ func (ps *pass) decideUnit(u *unit, pass int) bool {
 		}
 		return true
 	}
+	if ps.target.Flags.EffectiveRebuild() == "local" {
+		ps.decideLocal(u, pass)
+		return true
+	}
 	row := ps.row(u)
 	forced := ps.isForced(u)
-	localOK := ps.target.Flags.EffectiveRebuild() == "local"
 	if blocked := ps.blockedBy(u, pass); len(blocked) > 0 {
-		m := ps.meta(u)
-		if localOK && row != nil && row.BuiltMeta == m.hash && !forced {
-			ps.settle(u, row, m, false)
-			return true
-		}
 		ps.setBlocked(u, ps.blockReason(blocked))
 		return true
 	}
@@ -190,6 +188,67 @@ func (ps *pass) decideUnit(u *unit, pass int) bool {
 	}
 	ps.settle(u, row, m, forced)
 	return true
+}
+
+// decideLocal ports BSSched::BuildJob::Package::check for the rebuild method
+// "local": the meta is never compared, only the source of the last build. A
+// unit with a build of its current source is done, also while blocked; a
+// failed build is not retried until the source changes or a rebuild is
+// forced. The meta is computed only when a job is scheduled.
+func (ps *pass) decideLocal(u *unit, pass int) {
+	row := ps.row(u)
+	forced := ps.isForced(u)
+	if !forced {
+		if state := localBuild(u, row); state != "" {
+			ps.keepLocal(u, row, state)
+			return
+		}
+	}
+	if blocked := ps.blockedBy(u, pass); len(blocked) > 0 {
+		ps.setBlocked(u, ps.blockReason(blocked))
+		return
+	}
+	ps.schedule(u, row, ps.meta(u), localExplain(u, row, forced))
+}
+
+// localBuild returns the result of the last build of the current source of u,
+// or "" when there is none. A failed build comes first: a failed rebuild of a
+// source that once succeeded is the last build.
+func localBuild(u *unit, row *storage.PackageBuildState) string {
+	switch {
+	case row == nil:
+		return ""
+	case row.State == storage.StateFailed && row.SourceCommit == u.commit:
+		return storage.StateFailed
+	case row.BuiltCommit == u.commit && row.BuiltMeta != "":
+		return storage.StateSucceeded
+	}
+	return ""
+}
+
+// keepLocal records the result of the last build of u as the decision. A
+// succeeded unit carries the meta and commit it was built with: the store
+// copies the meta of a succeeded decision into built_meta, so the freshly
+// computed one would corrupt it.
+func (ps *pass) keepLocal(u *unit, row *storage.PackageBuildState, state string) {
+	if state == storage.StateFailed {
+		ps.out.add(&decision{unit: u, state: storage.StateFailed, details: row.Details})
+		return
+	}
+	d := ps.setDecision(u, storage.StateSucceeded, "")
+	d.meta, d.commit = row.BuiltMeta, row.BuiltCommit
+}
+
+// localExplain is the reason a unit is built under "local". A change of the
+// meta never is one.
+func localExplain(u *unit, row *storage.PackageBuildState, forced bool) string {
+	switch {
+	case forced:
+		return "forced rebuild"
+	case row != nil && (row.BuiltCommit != "" || (row.SourceCommit != "" && row.SourceCommit != u.commit)):
+		return "source change"
+	}
+	return "new build"
 }
 
 // keepJob keeps the job of a unit that is already scheduled or running for the

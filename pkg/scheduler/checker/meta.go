@@ -52,9 +52,21 @@ func newMetaResult(lines []string) *metaResult {
 	return &metaResult{hash: hex.EncodeToString(h.Sum(nil)), lines: lines}
 }
 
+// metaPolicy is the form of the meta a rebuild policy records. Only "direct"
+// narrows it: "local" decides without comparing metas (see decideLocal) but
+// the builds it schedules still record their full, transitive meta, like the
+// meta file the OBS worker writes whatever the rebuild method.
+func metaPolicy(rebuild string) string {
+	if rebuild == "direct" {
+		return "direct"
+	}
+	return "transitive"
+}
+
 // meta computes the meta of a build of u (BSSched/BuildJob/Package.pm). The
-// rebuild policy of the target narrows it: "local" looks at the source only,
-// "direct" at the packages the recipe names and without nested lines.
+// rebuild policy of the target narrows it: "direct" looks at the packages the
+// recipe names and drops nested lines; "local" and "transitive" record the
+// full meta.
 //
 // A dependency built in this prpa contributes the meta its producer was last
 // built with, a tree, instead of the identity of its files; genMeta then cuts
@@ -62,11 +74,7 @@ func newMetaResult(lines []string) *metaResult {
 // retrigger itself, while a change deep below a cycle member still reaches
 // the other members through the lines of that member.
 func (ps *pass) meta(u *unit) *metaResult {
-	first := u.commit + "  " + u.name
-	policy := ps.target.Flags.EffectiveRebuild()
-	if policy == "local" {
-		return newMetaResult([]string{first})
-	}
+	policy := metaPolicy(ps.target.Flags.EffectiveRebuild())
 	deps := ps.metaDeps(u, policy)
 	key := ps.metaCheck(u, policy, deps)
 	gen := func() []string { return ps.genLines(u, policy, deps) }
