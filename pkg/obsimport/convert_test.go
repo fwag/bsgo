@@ -229,6 +229,53 @@ func TestParseMeta(t *testing.T) {
 	}
 }
 
+func TestParseMetaRebuildAndBlock(t *testing.T) {
+	doc := func(attrs string) string {
+		return `<project name="p"><repository name="standard" ` + attrs + `><arch>x86_64</arch></repository>` +
+			`<repository name="other"><arch>x86_64</arch></repository></project>`
+	}
+	tests := []struct {
+		name        string
+		attrs       string
+		wantRebuild string
+		wantBlock   string
+		wantErr     string
+	}{
+		{name: "none"},
+		{name: "local", attrs: `rebuild="local"`, wantRebuild: "local"},
+		{name: "both", attrs: `rebuild="direct" block="never"`, wantRebuild: "direct", wantBlock: "never"},
+		{name: "transitive and all", attrs: `rebuild="transitive" block="all"`, wantRebuild: "transitive", wantBlock: "all"},
+		{name: "block local", attrs: `block="local"`, wantBlock: "local"},
+		{name: "bad rebuild", attrs: `rebuild="sometimes"`, wantErr: `repository "standard": invalid rebuild "sometimes"`},
+		{name: "bad block", attrs: `block="x"`, wantErr: `repository "standard": invalid block "x"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			meta, err := obsimport.ParseMeta([]byte(doc(tc.attrs)))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := obsimport.Convert(meta, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			std, other := res.Manifest.Targets["standard"], res.Manifest.Targets["other"]
+			if std.Flags.Rebuild != tc.wantRebuild || std.Flags.Block != tc.wantBlock {
+				t.Errorf("standard flags %+v, want rebuild %q block %q", std.Flags, tc.wantRebuild, tc.wantBlock)
+			}
+			if other.Flags.Rebuild != "" || other.Flags.Block != "" {
+				t.Errorf("other flags %+v, want none", other.Flags)
+			}
+		})
+	}
+}
+
 func TestConversionIsDeterministic(t *testing.T) {
 	conf := "%define a 1\nPrefer: x y\n%ifarch x86_64 aarch64\nPrefer: z\n%endif\n"
 	first := convert(t, conf)

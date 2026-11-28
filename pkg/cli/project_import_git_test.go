@@ -35,7 +35,7 @@ const importModules = `[submodule "alpha"]
 `
 
 const importMeta = `<project name="test:prj">
-  <repository name="standard"><path project="own:base" repository="standard"/><arch>x86_64</arch></repository>
+  <repository name="standard" rebuild="local" block="never"><path project="own:base" repository="standard"/><arch>x86_64</arch></repository>
   <repository name="images"><arch>x86_64</arch></repository>
 </project>`
 
@@ -163,6 +163,12 @@ func checkBootstrap(t *testing.T, out string, want bool) {
 	prj, err := manifest.ParseProject(data)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if f := prj.Targets["standard"].Flags; f.Rebuild != "local" || f.Block != "never" {
+		t.Errorf("standard flags %+v, want rebuild local and block never from _meta", f)
+	}
+	if f := prj.Targets["images"].Flags; f.Rebuild != "" || f.Block != "" {
+		t.Errorf("images flags %+v, want no rebuild or block", f)
 	}
 	std, images := prj.Targets["standard"].Dependencies, prj.Targets["images"].Dependencies
 	if !want {

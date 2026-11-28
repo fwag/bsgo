@@ -34,6 +34,10 @@ type Repository struct {
 	Name   string
 	Arches []string
 	Paths  []PathRef
+	// Rebuild and Block are the rebuild and block attributes of the
+	// repository; empty when absent.
+	Rebuild string
+	Block   string
 }
 
 // PathRef is one <path> element of a repository.
@@ -60,8 +64,10 @@ type xmlGroup struct {
 }
 
 type xmlRepo struct {
-	Name  string `xml:"name,attr"`
-	Paths []struct {
+	Name    string `xml:"name,attr"`
+	Rebuild string `xml:"rebuild,attr"`
+	Block   string `xml:"block,attr"`
+	Paths   []struct {
 		Project    string `xml:"project,attr"`
 		Repository string `xml:"repository,attr"`
 	} `xml:"path"`
@@ -111,13 +117,32 @@ func ParseMeta(data []byte) (*Meta, error) {
 		}
 	}
 	for _, r := range x.Repos {
-		repo := Repository{Name: r.Name, Arches: r.Arches}
+		if err := validateRepoPolicy(r); err != nil {
+			return nil, err
+		}
+		repo := Repository{Name: r.Name, Arches: r.Arches, Rebuild: r.Rebuild, Block: r.Block}
 		for _, p := range r.Paths {
 			repo.Paths = append(repo.Paths, PathRef{Project: p.Project, Repository: p.Repository})
 		}
 		m.Repositories = append(m.Repositories, repo)
 	}
 	return m, nil
+}
+
+// validateRepoPolicy rejects values OBS does not know for the rebuild and
+// block attributes of a repository; an empty attribute is allowed.
+func validateRepoPolicy(r xmlRepo) error {
+	switch r.Rebuild {
+	case "", "transitive", "direct", "local":
+	default:
+		return fmt.Errorf("parse _meta: repository %q: invalid rebuild %q (want transitive, direct or local)", r.Name, r.Rebuild)
+	}
+	switch r.Block {
+	case "", "all", "local", "never":
+	default:
+		return fmt.Errorf("parse _meta: repository %q: invalid block %q (want all, local or never)", r.Name, r.Block)
+	}
+	return nil
 }
 
 func appendUnique(list []string, s string) []string {
@@ -162,6 +187,8 @@ func (m *Meta) project() *manifest.ProjectManifest {
 				Build:     m.build.value(r.Name, true),
 				Publish:   m.publish.value(r.Name, true),
 				Debuginfo: m.debuginfo.value(r.Name, true),
+				Rebuild:   r.Rebuild,
+				Block:     r.Block,
 			},
 		}
 		for _, p := range r.Paths {
