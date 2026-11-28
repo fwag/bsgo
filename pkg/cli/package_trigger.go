@@ -102,6 +102,10 @@ units that wait for the package (high: +20000, above every computed priority;
 med: +5000), so the job overtakes queued jobs; a job that is already queued is
 re-prioritised. The tier also selects the trigger subject.
 
+Under the target policy 'rebuild: local' (see "bsgo project target set") a failed
+unit is not retried automatically; trigger it to retry. A trigger also rebuilds a
+unit that has a successful build of its current source.
+
 A flavor is checked against the flavors the scheduler has already recorded for
 the package; --skip-flavor-check bypasses this for a flavor not built yet.`
 

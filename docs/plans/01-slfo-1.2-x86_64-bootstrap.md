@@ -233,6 +233,9 @@ component needs a shared filesystem.
   repo. Once every package has been built once, remove it and let
   `rebuild: transitive` converge (the standard OBS approach). 1.1 binaries
   must never end up in the 1.2 build repo or published repo.
+  Note (plan 05): under `rebuild: local` removing the Bootstrap Dependency
+  rebuilds nothing. When removing it, switch the target to transitive
+  temporarily (`bsgo project target set`), let it converge, then set local again.
 
 ---
 
@@ -565,7 +568,8 @@ Tasks:
 5. When `scheduled + building + blocked == 0`: remove the 1.1 path element
    (`bsgo project dependency remove SUSE:SLFO:1.2 --target standard
    --name SUSE:SLFO:1.1/standard --yes`), then let `rebuild: transitive` converge (the second pass rebuilds
-   everything that built against 1.1 binaries).
+   everything that built against 1.1 binaries). If the target is `local`
+   (plan 05), set it to transitive first: `local` would rebuild nothing.
 6. Done criteria: all non-excluded x86_64 packages are `succeeded`, or
    `failed` with a log reason that also fails in OBS for SLFO:1.2. The
    published repo installs a minimal system

@@ -278,6 +278,30 @@ src.opensuse.org was down, so they kept the old placeholder behaviour, once
 each. The effect disappears for good once every package has been rebuilt at
 least once after 2026-11-17.
 
+## 9. Rebuild policies
+
+The tree is always recorded in full, whatever the rebuild policy of the target
+(`bsgo project target set`, or `rebuild=` in the OBS `_meta` repository). The
+policy only decides whether a difference between the stored and the current
+tree starts a build.
+
+| Policy | A build starts when | Failed units |
+|---|---|---|
+| `transitive` (default) | the full tree changed (any package in the dependency closure) | retried when their tree changes |
+| `direct` | the tree of the packages named in the recipe changed (no nested lines) | like transitive |
+| `local` | the source of the unit changed, a rebuild is forced, or the unit was never built | not retried until the source changes or `bsgo package trigger` forces them |
+
+Under `local` the trees are not compared at all: a unit with a successful build
+of its current source is done, even while a dependency is being rebuilt, and a
+failed build of the current source stays failed. Because the builds made under
+`local` carry their full tree, switching the target back to `transitive` later
+rebuilds exactly the units whose dependencies changed since their last build,
+and nothing else. The meta is only computed when a job is scheduled.
+
+A bulk re-pin of many sources is best done while the target is `transitive`:
+`local` rebuilds the changed packages but not their consumers. See
+`docs/plans/05-rebuild-local.md` for the design and the OBS references.
+
 ## Code to read
 
 | Topic | bsgo | OBS |
