@@ -27,6 +27,7 @@ func newProjectCmd(store storage.Store, opts *OutputOptions) *cobra.Command {
 	cmd.AddCommand(newProjectImportOBSGitCmd(opts))
 	cmd.AddCommand(newProjectApplyCmd(store, opts))
 	cmd.AddCommand(newProjectDependencyCmd(store, opts))
+	cmd.AddCommand(newProjectTargetCmd(store, opts))
 	return cmd
 }
 
