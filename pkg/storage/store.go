@@ -307,6 +307,13 @@ type Store interface {
 	// were saved before the given time. The grace period keeps the meta of a
 	// job that is finishing while it is no longer referenced.
 	PruneBuildMetas(ctx context.Context, project, repo, arch string, keep []string, before time.Time) error
+
+	// SetGenBuildReqs stores the build requires a job generated for a unit,
+	// replacing earlier ones.
+	SetGenBuildReqs(ctx context.Context, g *GenBuildReqs) error
+	// ListGenBuildReqs returns the generated build requires of the units of
+	// one prpa.
+	ListGenBuildReqs(ctx context.Context, project, repo, arch string) ([]*GenBuildReqs, error)
 }
 
 type MemoryStore struct {
@@ -327,6 +334,7 @@ type MemoryStore struct {
 	indexes    map[string]*BuildRepoIndex       // key: project/repo/arch
 	prpaStates map[string]*PrpaState            // key: project/repo/arch
 	metas      map[string]map[string]storedMeta // key: project/repo/arch -> meta hash -> lines
+	genreqs    map[string]*GenBuildReqs         // key: project/repo/arch/package/flavor
 }
 
 func NewMemoryStore() *MemoryStore {

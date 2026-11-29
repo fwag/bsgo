@@ -22,8 +22,8 @@ func (ps *pass) expandUnits() error {
 		// Buildtime service packages are not expanded here: like OBS
 		// (BSSched::BuildJob btdeps) they only join the job's build
 		// expansion, so they stay out of the meta and the blocking decision.
-		u.deps = directDeps(u.info.Deps)
-		res, err := ps.pool.GetDeps(ps.exp, u.info.Subpacks, u.info.Deps)
+		u.deps = directDeps(u.recipeDeps())
+		res, err := ps.pool.GetDeps(ps.exp, u.info.Subpacks, u.recipeDeps())
 		var ee *solv.ExpandError
 		switch {
 		case err == nil:
@@ -120,12 +120,22 @@ func (ps *pass) ownIndex() *buildrepo.Index {
 	return nil
 }
 
+// recipeDeps returns the requirements of the recipe: its BuildRequires plus
+// the build requires it generated at build time (BSSched::Checker puts the
+// genbuildreqs of the package behind the recipe's dependencies).
+func (u *unit) recipeDeps() []string {
+	if len(u.genDeps) == 0 {
+		return u.info.Deps
+	}
+	return slices.Concat(u.info.Deps, u.genDeps)
+}
+
 // buildDeps returns the dependencies expanded into the job's build root: the
 // recipe requirements plus the packages of the buildtime source services.
 // Only the job uses it; meta and blocking use the recipe requirements alone.
 func (u *unit) buildDeps() []string {
 	if len(u.svcDeps) == 0 {
-		return u.info.Deps
+		return u.recipeDeps()
 	}
-	return slices.Concat(u.info.Deps, u.svcDeps)
+	return slices.Concat(u.recipeDeps(), u.svcDeps)
 }

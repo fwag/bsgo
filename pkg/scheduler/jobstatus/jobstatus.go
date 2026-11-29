@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 
+	v1 "github.com/openSUSE/bsgo/pkg/proto/v1"
 	"github.com/openSUSE/bsgo/pkg/scheduler/buildrepo"
 	"github.com/openSUSE/bsgo/pkg/scheduler/indexer"
 	"github.com/openSUSE/bsgo/pkg/signing"
@@ -34,12 +35,15 @@ type Message struct {
 	SourceCommit string             `json:"source_commit"`
 	Meta         string             `json:"meta"`
 	Artifacts    []indexer.Artifact `json:"artifacts"`
+	// GenBuildReqs is the _generated_buildreqs file of a GENBUILDREQS job.
+	GenBuildReqs string `json:"genbuildreqs"`
 }
 
 // Store is the build state table; storage.Store satisfies it.
 type Store interface {
 	GetBuildState(ctx context.Context, project, repo, arch, pkg, flavor string) (*storage.PackageBuildState, error)
 	UpsertBuildState(ctx context.Context, st *storage.PackageBuildState) error
+	SetGenBuildReqs(ctx context.Context, g *storage.GenBuildReqs) error
 }
 
 // Integrator replaces a unit's binaries in the build repository.
@@ -134,7 +138,7 @@ func inFlight(state string) bool {
 
 func relevant(phase string) bool {
 	switch phase {
-	case "DISPATCHING", "BUILDING", "SUCCEEDED", "FAILED", "ABORTED", "REQUEUED":
+	case "DISPATCHING", "BUILDING", "SUCCEEDED", "FAILED", "ABORTED", "REQUEUED", v1.PhaseGenBuildReqs:
 		return true
 	}
 	return false
@@ -156,6 +160,8 @@ func (h *Handler) nextRow(ctx context.Context, m *Message, p buildrepo.Prpa, pkg
 		row.Details = "requeued: " + m.Reason
 	case "SUCCEEDED":
 		h.succeeded(ctx, row, m, p)
+	case v1.PhaseGenBuildReqs:
+		h.genBuildReqs(ctx, row, m, p, pkg, flavor)
 	case "ABORTED":
 		// A cancelled or killed job is not a build failure (OBS puts the
 		// package back to scheduled and builds it again). Superseded and
@@ -171,6 +177,35 @@ func (h *Handler) nextRow(ctx context.Context, m *Message, p buildrepo.Prpa, pkg
 		row.Details = failureDetails(m)
 	}
 	return row
+}
+
+// genBuildReqs stores the build requires the recipe generated and leaves the
+// unit for the checker to schedule again (BSSched::BuildJob::set_genbuildreqs:
+// the package is no longer blocking, the job is gone). The next job carries the
+// requires as build dependencies. Invalid requires, or none to store them
+// for, fail the job like in bs_worker.
+func (h *Handler) genBuildReqs(ctx context.Context, row *storage.PackageBuildState, m *Message, p buildrepo.Prpa, pkg, flavor string) {
+	fail := func(err error) {
+		row.State, row.Details = storage.StateFailed, "generated build requires: "+err.Error()
+	}
+	if m.SourceCommit == "" {
+		fail(errors.New("the result names no source commit"))
+		return
+	}
+	if err := v1.ValidateGenBuildReqs(m.GenBuildReqs); err != nil {
+		fail(err)
+		return
+	}
+	g := &storage.GenBuildReqs{
+		Project: p.Project, Repo: p.Repo, Arch: p.Arch, Package: pkg, Flavor: flavor,
+		SourceCommit: m.SourceCommit, Digest: v1.GenBuildReqsDigest(m.GenBuildReqs),
+		Requires: v1.ParseGenBuildReqs(m.GenBuildReqs),
+	}
+	if err := h.Store.SetGenBuildReqs(ctx, g); err != nil {
+		fail(fmt.Errorf("storing them failed: %w", err))
+		return
+	}
+	row.State, row.Details = storage.StateBlocked, storage.DetailsGenBuildReqs
 }
 
 func rowOf(p buildrepo.Prpa, pkg, flavor, jobID string) *storage.PackageBuildState {

@@ -56,6 +56,7 @@ func TestJobFromSpec(t *testing.T) {
 		SourceURL: "https://git.example/systemd", SourceCommit: strings.Repeat("a", 40), RecipeFile: "systemd.spec",
 		BuildType: "spec", Config: "Release: <CI_CNT>.<B_CNT>\n", Archpath: "x86_64:noarch",
 		Release: "3.2", DistURL: "bsgo://prj/standard/aaaa-systemd:mini", Meta: "m", Priority: 77, LogIdleLimit: 600,
+		GenBuildReqs: "gen1",
 		Bdeps: []checker.Bdep{
 			{Name: "glibc", Version: "2.38", Release: "1", Arch: "x86_64", SHA256: "s1", Preinstall: true,
 				Source: checker.BdepSource{S3Key: "artifacts/prj/standard/x86_64/glibc/glibc-2.38-1.x86_64.rpm"}},
@@ -69,7 +70,7 @@ func TestJobFromSpec(t *testing.T) {
 	}
 	bi := job.BuildInfo
 	if bi == nil || bi.ObsPackage != "systemd" || bi.Flavor != "mini" || bi.SourceCommit != spec.SourceCommit ||
-		bi.Release != "3.2" || bi.Meta != "m" || bi.LogIdleLimit != 600 || bi.ArchPath != "x86_64:noarch" {
+		bi.Release != "3.2" || bi.Meta != "m" || bi.GenBuildReqs != "gen1" || bi.LogIdleLimit != 600 || bi.ArchPath != "x86_64:noarch" {
 		t.Fatalf("buildinfo %+v", bi)
 	}
 	if job.Package != "systemd:mini" || job.Target != "standard" || job.Priority != 77 {

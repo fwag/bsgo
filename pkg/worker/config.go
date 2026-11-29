@@ -160,6 +160,10 @@ type ExecutionResult struct {
 	// Aborted marks a job stopped from the outside (timeout, log idle limit,
 	// abort request, killed by a signal) as opposed to a genuine build failure.
 	Aborted bool
+	// GenBuildReqsChanged marks a run that is no build: the recipe generated
+	// build requires (GenBuildReqs) that its build root does not contain.
+	GenBuildReqsChanged bool
+	GenBuildReqs        string
 }
 
 type Sandbox interface {

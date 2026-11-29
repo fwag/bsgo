@@ -102,6 +102,11 @@ type BuildInfo struct {
 	LogIdleLimit int32 `json:"logidlelimit,omitempty"`
 	// Jobs is the --jobs value. Zero lets the worker use Resources.VCPUs.
 	Jobs int32 `json:"jobs,omitempty"`
+	// GenBuildReqs is the digest of the generated build requires (the
+	// _generated_buildreqs file of an earlier run) that Bdeps already
+	// contain; empty when none were generated yet. The worker reports a run
+	// whose generated requires differ with PhaseGenBuildReqs.
+	GenBuildReqs string `json:"genbuildreqs,omitempty"`
 }
 
 // Bdep is one build dependency binary. SHA256 is the binary identity.

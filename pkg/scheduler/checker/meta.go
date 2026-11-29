@@ -276,6 +276,18 @@ func attemptID(meta string, forcedAt time.Time) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// genAttempt distinguishes the job that builds with generated build requires
+// from the one that found them: both have the same meta whenever the
+// requires are met by the build environment already, and a job ID is never
+// used twice. The release counters stay those of attempt: the job that
+// found the requires is no build (BSSched::BuildJob does not count it).
+func genAttempt(attempt, genDigest string) string {
+	if genDigest == "" {
+		return attempt
+	}
+	return attempt + "|genbuildreqs|" + genDigest
+}
+
 var jobNamespace = uuid.MustParse("6f1a3c2e-5b7d-4c0a-9e41-2d8f7a1b9c53")
 
 // jobID derives the deterministic job ID of an attempt.

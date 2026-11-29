@@ -72,7 +72,7 @@ func (ps *pass) jobDeps(u *unit) []string {
 func (ps *pass) jobSpec(u *unit, meta, explain, attempt string, c storage.BuildCounters, bdeps []Bdep) *JobSpec {
 	src := u.manifest.Source
 	return &JobSpec{
-		JobID:   ps.jobID(u, attempt),
+		JobID:   ps.jobID(u, genAttempt(attempt, u.genDigest)),
 		Project: ps.prpa.Project, Repo: ps.prpa.Repo, Arch: ps.prpa.Arch,
 		Package: u.name, BasePackage: u.pkg, Flavor: u.flavor,
 		SourceURL: src.Git, SourceCommit: u.commit, RecipeFile: u.recipeFile, Branch: src.Branch,
@@ -83,6 +83,7 @@ func (ps *pass) jobSpec(u *unit, meta, explain, attempt string, c storage.BuildC
 		Release:   ps.release(recipeType(u.recipeFile), c.CI, c.B),
 		CICnt:     c.CI, BCnt: c.B,
 		DistURL:      "bsgo://" + ps.prpa.Project + "/" + ps.prpa.Repo + "/" + u.commit + "-" + u.name,
+		GenBuildReqs: u.genDigest,
 		Meta:         meta,
 		Explain:      explain,
 		Priority:     ps.priority(u),

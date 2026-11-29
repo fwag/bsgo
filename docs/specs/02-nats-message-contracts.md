@@ -525,6 +525,17 @@ build repository. `REQUEUED` (published by the dispatcher watchdog with
 `reason: WORKER_LEASE_EXPIRED` when it puts a job of a lost worker back into its
 queue) returns the unit to `scheduled`; worker loss is not a build failure.
 
+`GENBUILDREQS` (OBS code `genbuildreqs`) is reported by a worker whose build left
+a `_generated_buildreqs` file (recipes with `%generate_buildrequires`) that
+differs from `buildinfo.genbuildreqs`, the digest (sha256; OBS uses md5) of the
+file the job's build root was made with. The message carries the file as
+`genbuildreqs` and the `source_commit`. The status consumer stores the requires
+per unit and source commit (table `gen_build_reqs`) and leaves the unit
+`blocked` ("generated build requires changed") for the checker, which expands the
+requires with the recipe's `BuildRequires` (build root, meta, blocking) and emits
+a new job carrying their digest. The file is refused above 100000 bytes or with
+anything but printable ASCII and newlines (the job fails).
+
 #### Job priority
 The checker sets `BuildJob.priority` to `50 + n`, with `n` capped at 10000. `n`
 is the number of units that have the unit as build dependency, like the

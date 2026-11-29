@@ -46,6 +46,7 @@ type Store interface {
 	SaveBuildMetas(ctx context.Context, project, repo, arch string, metas []storage.BuildMeta) error
 	GetBuildMetas(ctx context.Context, project, repo, arch string, hashes []string) ([]storage.BuildMeta, error)
 	PruneBuildMetas(ctx context.Context, project, repo, arch string, keep []string, before time.Time) error
+	ListGenBuildReqs(ctx context.Context, project, repo, arch string) ([]*storage.GenBuildReqs, error)
 }
 
 // Recipes provides the recipe files of a package at a pinned commit.

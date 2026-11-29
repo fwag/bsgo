@@ -224,15 +224,31 @@ func (s *ProcessSandbox) buildWithKVM(ctx context.Context, job *v1.BuildJob, job
 		// Killing sudo does not stop the root-owned build underneath.
 		s.terminateBuild(obsBin, buildRoot, vmDisk, w)
 	}
-	if run.err != nil {
-		fmt.Fprintf(w, "[%s] bsgo-worker: KVM execution exited: %v\n", time.Now().Format("15:04:05"), run.err)
-		res := &ExecutionResult{ExitCode: run.exitCode, Aborted: run.aborted, SourceCommit: commit}
-		return res, run.err
+	if res, err := judgeRun(ctx, run, buildRoot, job, commit, w); res != nil {
+		failed = err != nil
+		return res, err
 	}
 
 	res, err := s.collectKVMArtifacts(ctx, buildRoot, jobDir, job, commit, w, start)
 	failed = err != nil
 	return res, err
+}
+
+// judgeRun decides what a finished obs-build run came to before artifacts are
+// collected: a run that generated build requires the job does not have is
+// reported as such (whatever its exit code), any other failed run as failed or
+// aborted. It returns nil for a build that ran to its end.
+func judgeRun(ctx context.Context, run runOutcome, buildRoot string, job *v1.BuildJob, commit string, w io.Writer) (*ExecutionResult, error) {
+	if !run.aborted && ctx.Err() == nil {
+		if gen, err := genBuildReqsResult(buildRoot, job, commit, w); gen != nil {
+			return gen, err
+		}
+	}
+	if run.err == nil {
+		return nil, nil
+	}
+	fmt.Fprintf(w, "[%s] bsgo-worker: KVM execution exited: %v\n", time.Now().Format("15:04:05"), run.err)
+	return &ExecutionResult{ExitCode: run.exitCode, Aborted: run.aborted, SourceCommit: commit}, run.err
 }
 
 func wipeBuildRoot(ctx context.Context, obsBin, buildRoot string, w io.Writer) {

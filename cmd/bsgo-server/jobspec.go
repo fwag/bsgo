@@ -56,6 +56,7 @@ func jobFromSpec(spec *checker.JobSpec, bucket string, now time.Time) (*v1.Build
 			Release: spec.Release, DistURL: spec.DistURL,
 			Flavor: spec.Flavor, ObsPackage: spec.BasePackage,
 			SourceCommit: spec.SourceCommit, Meta: spec.Meta, LogIdleLimit: spec.LogIdleLimit,
+			GenBuildReqs: spec.GenBuildReqs,
 		},
 		Resources:     res,
 		Constraints:   jc,

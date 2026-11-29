@@ -27,7 +27,12 @@ type unit struct {
 	recipeFile        string
 	info              *recipe.Info
 	svcDeps           []string // obs-service packages of buildtime services
-	constraints       constraints.Constraints
+	// genDeps are the build requires the recipe generated for the current
+	// commit (%generate_buildrequires), genDigest identifies them; empty when
+	// the recipe generated none yet.
+	genDeps     []string
+	genDigest   string
+	constraints constraints.Constraints
 
 	// fixed is set when the state was decided before dependency expansion
 	// (excluded, disabled, broken, source unavailable).
@@ -231,6 +236,22 @@ func (ps *pass) loadStates() error {
 	ps.forced, err = ps.c.d.Store.ListForcedRebuilds(ps.ctx, ps.prpa.Project)
 	if err != nil {
 		return fmt.Errorf("list forced rebuilds: %w", err)
+	}
+	return ps.applyGenBuildReqs()
+}
+
+// applyGenBuildReqs hands the generated build requires of the prpa to their
+// units (BSSched::Checker, genbuildreqs of the prp). Requires generated for
+// another commit do not apply (the verifymd5 check of OBS).
+func (ps *pass) applyGenBuildReqs() error {
+	list, err := ps.c.d.Store.ListGenBuildReqs(ps.ctx, ps.prpa.Project, ps.prpa.Repo, ps.prpa.Arch)
+	if err != nil {
+		return fmt.Errorf("list generated build requires: %w", err)
+	}
+	for _, g := range list {
+		if u := ps.byName[unitKey(g.Package, g.Flavor)]; u != nil && u.commit == g.SourceCommit {
+			u.genDeps, u.genDigest = g.Requires, g.Digest
+		}
 	}
 	return nil
 }

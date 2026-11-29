@@ -39,6 +39,9 @@ type JobSpec struct {
 	Versrel string
 	// DistURL is the --disturl value; it embeds the source commit.
 	DistURL string
+	// GenBuildReqs is the digest of the generated build requires Bdeps
+	// contain (BuildInfo genbuildreqs); empty when the recipe generated none.
+	GenBuildReqs string
 	// Meta is the hash of the build meta, the tree of dependencies the build
 	// is made from (see metatree.go).
 	Meta string

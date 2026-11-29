@@ -428,6 +428,9 @@ func determineJobOutcome(jobCtx context.Context, execErr error, res *ExecutionRe
 	if res != nil && res.Aborted {
 		return "ABORTED", res.ExitCode
 	}
+	if res != nil && res.GenBuildReqsChanged {
+		return v1.PhaseGenBuildReqs, 0
+	}
 	if execErr != nil || (res != nil && res.ExitCode != 0) {
 		if res != nil {
 			return "FAILED", res.ExitCode
@@ -467,6 +470,9 @@ func (w *WorkerDaemon) publishStatusUpdate(job *v1.BuildJob, phase string, exitC
 func addBuildProvenance(status map[string]any, res *ExecutionResult) {
 	if res.SourceCommit != "" {
 		status["source_commit"] = res.SourceCommit
+	}
+	if res.GenBuildReqsChanged {
+		status["genbuildreqs"] = res.GenBuildReqs
 	}
 	if res.Meta != "" {
 		status["meta"] = res.Meta
