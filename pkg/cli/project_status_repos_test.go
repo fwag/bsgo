@@ -15,6 +15,7 @@ func sampleRepoStatus() *ProjectStatusResult {
 	return &ProjectStatusResult{
 		Project:       "p",
 		TotalPackages: 4,
+		TotalUnits:    4,
 		Counts:        map[string]int{"succeeded": 2, "dispatching": 1, "blocked": 1},
 		Succeeded:     2,
 		Dispatching:   1,
@@ -22,7 +23,8 @@ func sampleRepoStatus() *ProjectStatusResult {
 			{Repo: "standard", Arch: "aarch64", State: "published"},
 			{Repo: "standard", Arch: "x86_64", State: "building", Details: "1 jobs in flight"},
 		},
-		Packages: []PackageStateEntry{},
+		PerRepository: []RepoCountsEntry{{Repo: "standard", Arch: "x86_64", TotalUnits: 4, Counts: map[string]int{"succeeded": 2, "dispatching": 1, "blocked": 1}}},
+		Packages:      []PackageStateEntry{},
 	}
 }
 

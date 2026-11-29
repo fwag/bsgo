@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -46,24 +47,43 @@ type PackageStateEntry struct {
 
 // ProjectStatusResult is the machine contract of `bsgo project status --json`.
 // Counts always equals `SELECT state, count(*) FROM package_build_state` for the same filters.
+//
+// TotalPackages counts source packages of the project, not build units. The
+// state counts (Counts, Succeeded, ...) count build units: one row per
+// package, multibuild flavor, repository and architecture, so their sum is
+// TotalUnits and can exceed TotalPackages. PerRepository breaks the units
+// down by repository and architecture.
 type ProjectStatusResult struct {
-	Project       string         `json:"project"`
-	Repo          string         `json:"repo,omitempty"`
-	Arch          string         `json:"arch,omitempty"`
-	StateFilter   string         `json:"state_filter,omitempty"`
-	TotalPackages int            `json:"total_packages"`
-	Counts        map[string]int `json:"counts"`
-	Succeeded     int            `json:"succeeded"`
-	Building      int            `json:"building"`
-	Failed        int            `json:"failed"`
-	Unresolvable  int            `json:"unresolvable"`
-	Pending       int            `json:"pending"`
-	Dispatching   int            `json:"dispatching"`
+	Project       string `json:"project"`
+	Repo          string `json:"repo,omitempty"`
+	Arch          string `json:"arch,omitempty"`
+	StateFilter   string `json:"state_filter,omitempty"`
+	TotalPackages int    `json:"total_packages"`
+	// TotalUnits is the number of build units matching the filters; Counts adds up to it.
+	TotalUnits   int            `json:"total_units"`
+	Counts       map[string]int `json:"counts"`
+	Succeeded    int            `json:"succeeded"`
+	Building     int            `json:"building"`
+	Failed       int            `json:"failed"`
+	Unresolvable int            `json:"unresolvable"`
+	Pending      int            `json:"pending"`
+	Dispatching  int            `json:"dispatching"`
 	// Repositories is the repository state of every (repo, arch) the backend
 	// recorded one for, in OBS terms (building, blocked, finished, publishing,
 	// published, unpublished, broken).
-	Repositories []RepoStateEntry    `json:"repositories"`
-	Packages     []PackageStateEntry `json:"packages"`
+	Repositories []RepoStateEntry `json:"repositories"`
+	// PerRepository is the unit count and state counts of every repository and
+	// architecture that has units matching the filters.
+	PerRepository []RepoCountsEntry   `json:"per_repository"`
+	Packages      []PackageStateEntry `json:"packages"`
+}
+
+// RepoCountsEntry holds the build unit counts of one repository and architecture.
+type RepoCountsEntry struct {
+	Repo       string         `json:"repo"`
+	Arch       string         `json:"arch"`
+	TotalUnits int            `json:"total_units"`
+	Counts     map[string]int `json:"counts"`
 }
 
 // RepoStateEntry is the state of one repository and architecture.
@@ -167,6 +187,7 @@ func loadProjectStatus(ctx context.Context, store storage.Store, projectName str
 		Arch:          filter.Arch,
 		StateFilter:   filter.State,
 		TotalPackages: len(pkgs),
+		TotalUnits:    sumCounts(counts),
 		Counts:        counts,
 		Succeeded:     counts[storage.StateSucceeded],
 		Building:      counts[storage.StateBuilding],
@@ -175,6 +196,7 @@ func loadProjectStatus(ctx context.Context, store storage.Store, projectName str
 		Pending:       counts[storage.StateScheduled],
 		Dispatching:   counts[storage.StateDispatching],
 		Repositories:  repos,
+		PerRepository: perRepository(states),
 		Packages:      make([]PackageStateEntry, 0, len(states)),
 	}
 	now := time.Now()
@@ -217,8 +239,31 @@ func stateEntry(st *storage.PackageBuildState, now time.Time) PackageStateEntry 
 	}
 }
 
-// sumCounts adds up the per-state counts. With multibuild flavors a package
-// can have more than one row, so the "no state yet" line is clamped at zero.
+// perRepository groups build unit rows by repository and architecture.
+func perRepository(states []*storage.PackageBuildState) []RepoCountsEntry {
+	pos := map[[2]string]int{}
+	out := []RepoCountsEntry{}
+	for _, st := range states {
+		k := [2]string{st.Repo, st.Arch}
+		i, ok := pos[k]
+		if !ok {
+			i = len(out)
+			pos[k] = i
+			out = append(out, RepoCountsEntry{Repo: st.Repo, Arch: st.Arch, Counts: map[string]int{}})
+		}
+		out[i].TotalUnits++
+		out[i].Counts[st.State]++
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Repo != out[j].Repo {
+			return out[i].Repo < out[j].Repo
+		}
+		return out[i].Arch < out[j].Arch
+	})
+	return out
+}
+
+// sumCounts adds up the per-state counts, that is the number of build units.
 func sumCounts(counts map[string]int) int {
 	n := 0
 	for _, c := range counts {
@@ -244,7 +289,8 @@ func formatProjectStatusHuman(res *ProjectStatusResult, view statusView) string 
 	sb.WriteString(titleStyle.Render(fmt.Sprintf("📦 Project Status: %s", res.Project)) + "\n\n")
 
 	sb.WriteString(lipgloss.NewStyle().Bold(true).Render("Summary:") + "\n")
-	fmt.Fprintf(&sb, "  • %-20s %s\n", "Total Packages:", lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("%d", res.TotalPackages)))
+	fmt.Fprintf(&sb, "  • %-20s %s\n", "Source packages:", lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("%d", res.TotalPackages)))
+	fmt.Fprintf(&sb, "  • %-20s %s\n", "Build units:", lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("%d", res.TotalUnits)))
 	statusLine(&sb, "Succeeded:", res.Succeeded, "#04B575")
 	statusLine(&sb, "Currently Building:", res.Building, "#00BFFF")
 	statusLine(&sb, "Failed:", res.Failed, "#FF3333")
@@ -255,8 +301,8 @@ func formatProjectStatusHuman(res *ProjectStatusResult, view statusView) string 
 	statusLine(&sb, "Broken:", res.Counts[storage.StateBroken], "#FF3333")
 	statusLine(&sb, "Excluded:", res.Counts[storage.StateExcluded], "#808080")
 	statusLine(&sb, "Disabled:", res.Counts[storage.StateDisabled], "#808080")
-	statusLine(&sb, "No state yet:", max(0, res.TotalPackages-sumCounts(res.Counts)), "#808080")
 
+	writePerRepository(&sb, res.PerRepository)
 	writeRepositories(&sb, res.Repositories)
 	writeStateSample(&sb, res, view, "building", "Currently building", "#00BFFF")
 	writeStateSample(&sb, res, view, "failed", "Failed packages", "#FF3333")
@@ -264,6 +310,24 @@ func formatProjectStatusHuman(res *ProjectStatusResult, view statusView) string 
 	writeStateSample(&sb, res, view, "blocked", "Blocked packages", "#C678DD")
 	writeStateSample(&sb, res, view, "broken", "Broken packages", "#FF3333")
 	return sb.String()
+}
+
+// writePerRepository prints the unit counts of every repository and
+// architecture, omitting states without units.
+func writePerRepository(sb *strings.Builder, rows []RepoCountsEntry) {
+	if len(rows) == 0 {
+		return
+	}
+	sb.WriteString("\n" + lipgloss.NewStyle().Bold(true).Render("Build units per repository:") + "\n")
+	for _, r := range rows {
+		parts := []string{}
+		for _, state := range storage.ValidBuildStates {
+			if n := r.Counts[state]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, state))
+			}
+		}
+		fmt.Fprintf(sb, "  • %s/%s: %s of %d units\n", r.Repo, r.Arch, strings.Join(parts, ", "), r.TotalUnits)
+	}
 }
 
 func writeRepositories(sb *strings.Builder, repos []RepoStateEntry) {

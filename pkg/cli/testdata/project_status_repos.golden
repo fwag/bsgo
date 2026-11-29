@@ -2,7 +2,8 @@
                     
 
 Summary:
-  • Total Packages:      4
+  • Source packages:     4
+  • Build units:         4
   • Succeeded:           2
   • Currently Building:  0
   • Failed:              0
@@ -13,7 +14,9 @@ Summary:
   • Broken:              0
   • Excluded:            0
   • Disabled:            0
-  • No state yet:        0
+
+Build units per repository:
+  • standard/x86_64: 1 dispatching, 2 succeeded, 1 blocked of 4 units
 
 Repositories:
   • standard/aarch64: published
