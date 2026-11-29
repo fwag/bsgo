@@ -19,6 +19,7 @@ func TestExpandNspawnArgs(t *testing.T) {
 	}{
 		{"defaults", DefaultNspawnArgs(), []string{
 			"--hostname=w1", "--capability=CAP_IPC_LOCK", "--rlimit=RLIMIT_MEMLOCK=infinity",
+			"--setenv=TERM=linux", "--timezone=off",
 		}},
 		{"proc placeholder", []string{"--bind-ro={proc_filesystems}:/x"}, []string{"--bind-ro=/w/proc-filesystems:/x"}},
 		{"subset", []string{"--hostname={hostname}"}, []string{"--hostname=w1"}},
@@ -60,7 +61,7 @@ func TestPrepareNspawnArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 || got[0] != "--hostname="+host {
+	if len(got) != len(DefaultNspawnArgs()) || got[0] != "--hostname="+host {
 		t.Fatalf("args = %v", got)
 	}
 	for _, a := range got {

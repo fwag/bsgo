@@ -31,6 +31,13 @@ const procFilesystemsName = "proc-filesystems"
 //     (obsbuild.<root>); tests resolving their own hostname (cups) fail.
 //   - CAP_IPC_LOCK and RLIMIT_MEMLOCK=infinity: libgcrypt secure memory
 //     (mlock) as in a KVM guest.
+//   - --setenv=TERM=linux: a KVM guest's init inherits TERM=linux from the
+//     kernel; a nspawn payload started without a tty (--pipe) from a service
+//     without TERM gets TERM=dumb, which turns off colours and pagers in test
+//     suites (python-meson-python test_use_ansi_escapes, python-click pager).
+//   - --timezone=off: an OBS VM has no /etc/localtime unless the timezone
+//     package is installed; the default (auto) copies the host's in
+//     (python-Babel ZoneInfo tests).
 //
 // Not included: binding a filtered /proc/filesystems (to hide the host's
 // selinuxfs from SELinux-aware test suites such as coreutils). systemd-nspawn
@@ -42,6 +49,8 @@ func DefaultNspawnArgs() []string {
 		"--hostname=" + placeholderHostname,
 		"--capability=CAP_IPC_LOCK",
 		"--rlimit=RLIMIT_MEMLOCK=infinity",
+		"--setenv=TERM=linux",
+		"--timezone=off",
 	}
 }
 
