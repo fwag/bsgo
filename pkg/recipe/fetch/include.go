@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/openSUSE/bsgo/pkg/recipe/internal/gitrepo"
 )
@@ -116,4 +117,99 @@ func wanted(name string, want []string, hasService bool) bool {
 		}
 	}
 	return false
+}
+
+const (
+	// includeScanName is a pseudo file of a cache entry recording that its
+	// include files were resolved against the repository; its content is the
+	// scan version. Entries without it (written before %include support, or
+	// by an older scan version) are checked once on their next use. Real
+	// files cannot clash: it is never listed from a tree and is removed
+	// before files leave the Fetcher.
+	includeScanName    = "_bsgo_include_scan"
+	includeScanVersion = "1"
+)
+
+func withoutScan(files Files) Files {
+	out := make(Files, len(files))
+	for n, d := range files {
+		if n != includeScanName {
+			out[n] = d
+		}
+	}
+	return out
+}
+
+// lacksIncludes reports whether the cached files reference a file through
+// %include or %load that is not among them, or one that cannot be resolved
+// without expanding macros.
+func lacksIncludes(files Files) bool {
+	want, dynamic := scanWants(files, map[string]bool{})
+	if dynamic {
+		return true
+	}
+	_, hasService := files["_service"]
+	for _, w := range want {
+		found := false
+		for n := range files {
+			if wanted(n, []string{w}, hasService) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return true
+		}
+	}
+	return false
+}
+
+// healIncludes completes a cache entry written before the include files were
+// fetched. Entries with a current scan record, and entries that reference no
+// missing include (the common case, decided without any network access), are
+// returned as they are. Otherwise the package is fetched once more, one at a
+// time and spaced by RefetchInterval, and the entry is rewritten with a scan
+// record, so an include that does not exist in the repository is not looked
+// up again.
+func (f *Fetcher) healIncludes(ctx context.Context, url, commit string, files Files) (Files, error) {
+	if string(files[includeScanName]) == includeScanVersion {
+		return withoutScan(files), nil
+	}
+	if !lacksIncludes(files) {
+		return files, nil
+	}
+	f.gate.Lock()
+	defer f.gate.Unlock()
+	// Another caller may have healed the entry while this one waited.
+	cached, ok, err := f.Cache.Get(ctx, url, commit)
+	if err == nil && ok && string(cached[includeScanName]) == includeScanVersion {
+		return withoutScan(cached), nil
+	}
+	if err := f.pause(ctx); err != nil {
+		return nil, err
+	}
+	fresh, err := fetchRecipes(ctx, url, commit)
+	f.lastRefetch = time.Now()
+	if err != nil {
+		return nil, err
+	}
+	return f.store(ctx, url, commit, fresh)
+}
+
+// pause waits until RefetchInterval has passed since the last refetch.
+func (f *Fetcher) pause(ctx context.Context) error {
+	d := f.RefetchInterval
+	if d == 0 {
+		d = DefaultRefetchInterval
+	}
+	wait := time.Until(f.lastRefetch.Add(d))
+	if d < 0 || wait <= 0 {
+		return nil
+	}
+	select {
+	case <-time.After(wait):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

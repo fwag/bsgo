@@ -12,6 +12,8 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/openSUSE/bsgo/pkg/recipe/internal/gitrepo"
 )
@@ -40,7 +42,7 @@ var (
 
 // selectionRev must be bumped by hand when the file selection changes in a way
 // recipeNameRe does not capture (size limits, directory handling, ...).
-const selectionRev = 2
+const selectionRev = 1
 
 // selectionID names the file selection rule: it is derived from recipeNameRe
 // and selectionRev, so editing the pattern invalidates every cache entry
@@ -55,7 +57,19 @@ func selectionID() string {
 type Fetcher struct {
 	// Cache is consulted before and updated after a fetch; nil disables it.
 	Cache Cache
+	// RefetchInterval is the minimum time between two refetches of cached
+	// entries that lack their include files (see healIncludes); zero selects
+	// DefaultRefetchInterval, a negative value disables the pause. Refetches
+	// are also serialized.
+	RefetchInterval time.Duration
+
+	gate        sync.Mutex
+	lastRefetch time.Time
 }
+
+// DefaultRefetchInterval spaces out the refetches that complete old cache
+// entries, so a cache written before %include support is healed gently.
+const DefaultRefetchInterval = time.Second
 
 // Fetch returns the recipe files of repository url at exactly commit. It
 // fails when the commit cannot be fetched; it never falls back to a branch
@@ -70,19 +84,26 @@ func (f *Fetcher) Fetch(ctx context.Context, url, commit string) (Files, error) 
 			return nil, fmt.Errorf("recipe cache get: %w", err)
 		}
 		if ok {
-			return files, nil
+			return f.healIncludes(ctx, url, commit, files)
 		}
 	}
 	files, err := fetchRecipes(ctx, url, commit)
 	if err != nil {
 		return nil, err
 	}
+	return f.store(ctx, url, commit, files)
+}
+
+// store records the include scan in files, caches them and returns the
+// files without the scan record.
+func (f *Fetcher) store(ctx context.Context, url, commit string, files Files) (Files, error) {
+	files[includeScanName] = []byte(includeScanVersion)
 	if f.Cache != nil {
 		if err := f.Cache.Put(ctx, url, commit, files); err != nil {
 			return nil, fmt.Errorf("recipe cache put: %w", err)
 		}
 	}
-	return files, nil
+	return withoutScan(files), nil
 }
 
 func fetchRecipes(ctx context.Context, url, commit string) (Files, error) {

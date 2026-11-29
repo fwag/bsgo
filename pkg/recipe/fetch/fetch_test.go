@@ -284,7 +284,7 @@ func TestFetchNonTipCommitFromStrictServer(t *testing.T) {
 
 // legacyPrefix is the key prefix of entries written before the selection id
 // existed: recipes/<sha256(url)>/<commit>/.
-const goldenSelection = "vbba4c9a8"
+const goldenSelection = "v47e30f5b"
 
 func legacyPrefix(t *testing.T, url, commit string) string {
 	t.Helper()
@@ -317,7 +317,7 @@ func TestLegacyCacheEntryIsRefetched(t *testing.T) {
 	if string(files["_service"]) != "<services/>" || string(files["foo.spec"]) == "stale" {
 		t.Errorf("refetch returned %v", files)
 	}
-	if got, ok, err := cache.Get(ctx, bare, second); err != nil || !ok || !reflect.DeepEqual(got, files) {
+	if got, ok, err := cache.Get(ctx, bare, second); err != nil || !ok || len(got) != len(files)+1 {
 		t.Errorf("not cached under the current rule: %v ok=%v err=%v", got, ok, err)
 	}
 }
@@ -370,5 +370,108 @@ func TestFetchIncludedFiles(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %d files %v, want %v", len(got), keys(got), keys(want))
+	}
+}
+
+// includeRepo creates a bare repo whose spec includes inc and returns its
+// path, the commit and a function that makes the repo unreachable.
+func includeRepo(t *testing.T, spec string, others map[string]string) (bare, commit string, remove func()) {
+	t.Helper()
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	bare = filepath.Join(root, "repo.git")
+	if err := os.MkdirAll(work, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	git(t, work, "init", "-q", "-b", "main")
+	others["foo.spec"] = spec
+	for n, c := range others {
+		if err := os.WriteFile(filepath.Join(work, n), []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, work, "add", ".")
+	git(t, work, "commit", "-q", "-m", "one")
+	commit = git(t, work, "rev-parse", "HEAD")
+	git(t, root, "clone", "-q", "--bare", work, bare)
+	return bare, commit, func() {
+		if err := os.RemoveAll(bare); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestCacheHitHealsIncludes covers entries cached before %include support:
+// they are scanned without network access and refetched only when an include
+// is missing, once.
+func TestCacheHitHealsIncludes(t *testing.T) {
+	const spec = "Name: foo\n%include %{_sourcedir}/common.inc\n"
+	tests := []struct {
+		name      string
+		spec      string
+		repo      map[string]string
+		wantFetch bool
+	}{
+		{"no include", "Name: foo\n", map[string]string{"common.inc": "x"}, false},
+		{"include not cached", spec, map[string]string{"common.inc": "x"}, true},
+		{"include missing in repo", spec, map[string]string{}, true},
+		{"dynamic include", "Name: foo\n%include %{name}.inc\n", map[string]string{"foo.inc": "x"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bare, commit, remove := includeRepo(t, tt.spec, tt.repo)
+			cache := &countingCache{}
+			ctx := context.Background()
+			// A legacy entry: the spec only, no scan record.
+			if err := cache.Put(ctx, bare, commit, fetch.Files{"foo.spec": []byte(tt.spec)}); err != nil {
+				t.Fatal(err)
+			}
+			f := &fetch.Fetcher{Cache: cache, RefetchInterval: -1}
+			remove() // any network use now fails
+			if !tt.wantFetch {
+				got, err := f.Fetch(ctx, bare, commit)
+				if err != nil || len(got) != 1 {
+					t.Fatalf("got %v err %v", keys(got), err)
+				}
+				return
+			}
+			if _, err := f.Fetch(ctx, bare, commit); err == nil {
+				t.Fatal("expected a refetch, which fails without the repo")
+			}
+		})
+	}
+}
+
+func TestCacheHitRefetchesOnce(t *testing.T) {
+	const spec = "Name: foo\n%include common.inc\n"
+	for _, tt := range []struct {
+		name string
+		repo map[string]string
+		want []string
+	}{
+		{"present", map[string]string{"common.inc": "x"}, []string{"common.inc", "foo.spec"}},
+		{"absent", map[string]string{}, []string{"foo.spec"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bare, commit, remove := includeRepo(t, spec, tt.repo)
+			cache := &countingCache{}
+			ctx := context.Background()
+			if err := cache.Put(ctx, bare, commit, fetch.Files{"foo.spec": []byte(spec)}); err != nil {
+				t.Fatal(err)
+			}
+			f := &fetch.Fetcher{Cache: cache, RefetchInterval: -1}
+			got, err := f.Fetch(ctx, bare, commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(tt.want) {
+				t.Errorf("files %v, want %v", keys(got), tt.want)
+			}
+			remove()
+			got, err = f.Fetch(ctx, bare, commit)
+			if err != nil || len(got) != len(tt.want) {
+				t.Errorf("second fetch must be served from cache: %v %v", keys(got), err)
+			}
+		})
 	}
 }
