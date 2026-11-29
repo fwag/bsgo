@@ -199,7 +199,13 @@ func (ps *pass) recipeInfo(u *unit, content []byte) (*recipe.Info, error) {
 	if ok {
 		return info, nil
 	}
-	info, err := recipe.Parse(ps.worker, u.recipeFile, content, recipe.Options{Package: u.pkg, Flavor: u.flavor})
+	// ConflictDeps: the OBS servers that parse recipes (bs_srcserver,
+	// bs_repserver) set $Build::Rpm::conflictdeps, so BuildConflicts reach the
+	// expander as "!dep" conflicts. Without it they would be "-dep" ignores
+	// that never match ("BuildConflicts: java-devel >= 18" kept java-21 in
+	// the build root of java-17-openjdk).
+	info, err := recipe.Parse(ps.worker, u.recipeFile, content,
+		recipe.Options{Package: u.pkg, Flavor: u.flavor, ConflictDeps: true})
 	if err != nil {
 		return nil, err
 	}
