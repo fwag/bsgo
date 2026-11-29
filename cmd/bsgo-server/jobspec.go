@@ -65,10 +65,14 @@ func jobFromSpec(spec *checker.JobSpec, bucket string, now time.Time) (*v1.Build
 }
 
 // jobConstraints maps the merged constraints onto the wire message; nil when
-// no constraint is dispatch relevant.
+// no constraint is dispatch relevant. MemoryMB is the larger of <memory> and
+// <physicalmemory>: in OBS a worker instance runs one job, so physicalmemory
+// reserves that much RAM, which here means the job's memory request must be at
+// least that (workers run several jobs). <jobs> and <memoryperjob> are not
+// mapped: a job asking more jobs than the worker has vCPUs is not enforced.
 func jobConstraints(c constraints.Constraints) *v1.JobConstraints {
 	jc := &v1.JobConstraints{
-		MemoryMB:   int64(math.Ceil(c.Hardware.MemoryMB)),
+		MemoryMB:   int64(math.Ceil(max(c.Hardware.MemoryMB, c.Hardware.PhysicalMemoryMB))),
 		DiskMB:     int64(math.Ceil(c.Hardware.DiskMB)),
 		Processors: clampInt32(c.Hardware.Processors),
 	}
@@ -93,6 +97,9 @@ func clampInt32(n int) int32 {
 
 // foldConstraints raises the resource request to what the constraints demand,
 // so the dispatcher matches workers by capacity and the VM is sized for it.
+// Precedence: the effective memory is the maximum of the explicit resources
+// (or the default when none is set), <memory> and <physicalmemory>; explicit
+// resources are never lowered by constraints.
 func foldConstraints(res *v1.ResourceRequirements, jc *v1.JobConstraints) {
 	if jc == nil {
 		return

@@ -5,9 +5,13 @@
 // bs_dispatch merges them.
 //
 // Not every field is enforced by the dispatcher: sandbox, memory, disk and
-// processors are. hostlabel, linux, jobs, memoryperjob, physicalmemory and
-// the cpu flags are parsed and merged but the workers do not report the
-// matching facts yet, so they are ignored at dispatch time.
+// processors are, and physicalmemory raises the memory request like memory
+// does (workers run several jobs, OBS runs one per worker, so reserving the
+// RAM means requesting it). hostlabel, linux, jobs, memoryperjob and the cpu
+// flags are parsed and merged but ignored at dispatch time: the workers do
+// not report the matching facts, and jobs/memoryperjob need a one-job-per-
+// worker model (a job asking more jobs than the worker has vCPUs is not
+// rejected).
 package constraints
 
 import (

@@ -138,3 +138,56 @@ func TestJobFromSpecConstraints(t *testing.T) {
 		})
 	}
 }
+
+const webkitConstraints = `<constraints>
+  <hardware><physicalmemory><size unit="G">15</size></physicalmemory></hardware>
+  <overwrite>
+    <conditions><arch>aarch64</arch></conditions>
+    <hardware><physicalmemory><size unit="G">20</size></physicalmemory></hardware>
+  </overwrite>
+  <overwrite>
+    <conditions><package>webkit2gtk3:small</package></conditions>
+    <hardware><physicalmemory><size unit="G">6</size></physicalmemory></hardware>
+  </overwrite>
+</constraints>`
+
+func TestJobFromSpecPhysicalMemory(t *testing.T) {
+	tests := []struct {
+		name string
+		xml  string
+		arch string
+		pkg  string
+		lim  manifest.ResourceLimits
+		mem  int64
+	}{
+		{name: "physicalmemory only", xml: webkitConstraints, arch: "x86_64", pkg: "webkit2gtk3:a", mem: 15 * 1024},
+		{name: "arch overwrite", xml: webkitConstraints, arch: "aarch64", pkg: "webkit2gtk3:a", mem: 20 * 1024},
+		{name: "flavor overwrite lowers", xml: webkitConstraints, arch: "x86_64", pkg: "webkit2gtk3:small", mem: 6 * 1024},
+		{name: "no match keeps default", xml: `<constraints><hardware><cpu><flag>avx</flag></cpu></hardware></constraints>`, arch: "x86_64", pkg: "p", mem: 4096},
+		{name: "memory larger than physicalmemory",
+			xml:  `<constraints><hardware><memory><size unit="G">20</size></memory><physicalmemory><size unit="G">15</size></physicalmemory></hardware></constraints>`,
+			arch: "x86_64", pkg: "p", mem: 20 * 1024},
+		{name: "physicalmemory larger than memory",
+			xml:  `<constraints><hardware><memory><size unit="G">10</size></memory><physicalmemory><size unit="G">15</size></physicalmemory></hardware></constraints>`,
+			arch: "x86_64", pkg: "p", mem: 15 * 1024},
+		{name: "resources higher win", xml: webkitConstraints, arch: "x86_64", pkg: "webkit2gtk3:a",
+			lim: manifest.ResourceLimits{Memory: "24Gi"}, mem: 24 * 1024},
+		{name: "resources lower are raised", xml: webkitConstraints, arch: "x86_64", pkg: "webkit2gtk3:a",
+			lim: manifest.ResourceLimits{Memory: "8Gi"}, mem: 15 * 1024},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := constraints.Resolve(constraints.Sources{XML: []byte(tc.xml), Arch: tc.arch, Package: tc.pkg})
+			if err != nil {
+				t.Fatal(err)
+			}
+			job, err := jobFromSpec(&checker.JobSpec{Constraints: c, Resources: tc.lim}, "b", time.Unix(1, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.Resources.MemoryMB != tc.mem {
+				t.Errorf("memory = %d, want %d", job.Resources.MemoryMB, tc.mem)
+			}
+		})
+	}
+}

@@ -39,7 +39,10 @@ type Dispatcher struct {
 	// enqueuedAt is when each queued job first entered the queue.
 	enqueuedAt   map[string]time.Time
 	reserveAfter time.Duration
-	now          func() time.Time
+	// unfittableLogged holds the queued jobs already reported as larger
+	// than every usable worker, so the log line is written once per job.
+	unfittableLogged map[string]bool
+	now              func() time.Time
 }
 
 func NewDispatcher(pub Publisher, workerTTL time.Duration) *Dispatcher {
@@ -226,6 +229,7 @@ func (d *Dispatcher) DispatchNext(_ context.Context) (string, *v1.BuildJob, erro
 	}
 	d.pruneReservations(queued)
 	d.updateReservations(snapshot)
+	d.reportUnfittable(queued)
 
 	for _, job := range snapshot {
 		if d.runningLocked(job.JobID) {

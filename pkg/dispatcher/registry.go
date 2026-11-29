@@ -547,6 +547,35 @@ func (r *WorkerRegistry) CanEverFit(workerID string, job *v1.BuildJob) bool {
 	return ok && r.fitsWhenIdle(w, job, time.Now())
 }
 
+// UnfittableReason returns why no registered worker could ever run the job
+// by capacity, or "" when one could (or no worker is usable for it at all,
+// which is an availability problem, not a sizing one). The reason names the
+// job's request and the largest usable worker.
+func (r *WorkerRegistry) UnfittableReason(job *v1.BuildJob) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	now := time.Now()
+	var largest *WorkerRecord
+	for _, w := range r.workers {
+		if !r.isWorkerUsable(w, job, now) {
+			continue
+		}
+		if r.fitsWhenIdle(w, job, now) {
+			return ""
+		}
+		if largest == nil || w.Hardware.TotalMemoryMB > largest.Hardware.TotalMemoryMB {
+			largest = w
+		}
+	}
+	if largest == nil {
+		return ""
+	}
+	vcpus, mem := job.Resources.Effective()
+	return fmt.Sprintf("needs %d vCPUs and %d MB memory, the largest usable worker %s has %d vCPUs and %d MB",
+		vcpus, mem, largest.WorkerID, largest.Hardware.TotalVCPUs, largest.Hardware.TotalMemoryMB)
+}
+
 // FindReservableWorker picks the worker to hold for a job that does not fit
 // the free resources anywhere: among the workers the job fits when idle, is
 // big for (see isBigFor) and that are not excluded, the one running the fewest jobs, then the one with

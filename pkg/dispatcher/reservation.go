@@ -140,3 +140,28 @@ func (d *Dispatcher) releaseJobReservation(jobID string) {
 func (d *Dispatcher) logf(format string, args ...any) {
 	fmt.Printf("[%s] [DISPATCHER] %s\n", d.now().Format("15:04:05"), fmt.Sprintf(format, args...))
 }
+
+// reportUnfittable logs once per job that it asks for more than any usable
+// worker offers, so it does not wait in silence. The job stays queued: a
+// bigger worker may register later. The caller holds d.mu.
+func (d *Dispatcher) reportUnfittable(queued map[string]*v1.BuildJob) {
+	for id := range d.unfittableLogged {
+		if queued[id] == nil {
+			delete(d.unfittableLogged, id)
+		}
+	}
+	for id, job := range queued {
+		if d.unfittableLogged[id] {
+			continue
+		}
+		reason := d.registry.UnfittableReason(job)
+		if reason == "" {
+			continue
+		}
+		if d.unfittableLogged == nil {
+			d.unfittableLogged = make(map[string]bool)
+		}
+		d.unfittableLogged[id] = true
+		d.logf("job %s (%s/%s %s) cannot be scheduled: %s", id, job.Project, job.Package, job.Architecture, reason)
+	}
+}
