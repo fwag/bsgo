@@ -64,6 +64,8 @@ type macroEngine struct {
 	args   map[string]string // parametric macros: name to option spec
 	warn   func(string)
 	quote  bool
+	// load implements %load; nil when no include callback is configured.
+	load func(name string)
 }
 
 func newMacroEngine(defs []string, warn func(string)) *macroEngine {
@@ -72,6 +74,12 @@ func newMacroEngine(defs []string, warn func(string)) *macroEngine {
 		args:   map[string]string{},
 		warn:   warn,
 	}
+	e.applyDefs(defs)
+	return e
+}
+
+// applyDefs ports initmacros: it applies the "%define name body" lines.
+func (e *macroEngine) applyDefs(defs []string) {
 	for _, line := range defs {
 		m := macroLineRe.FindStringSubmatchIndex(line)
 		if m == nil {
@@ -79,7 +87,6 @@ func newMacroEngine(defs []string, warn func(string)) *macroEngine {
 		}
 		e.setFrom(line, m)
 	}
-	return e
 }
 
 // setFrom stores a macro from the submatch indices of macroLineRe or

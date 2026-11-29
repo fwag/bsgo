@@ -40,7 +40,7 @@ var (
 
 // selectionRev must be bumped by hand when the file selection changes in a way
 // recipeNameRe does not capture (size limits, directory handling, ...).
-const selectionRev = 1
+const selectionRev = 2
 
 // selectionID names the file selection rule: it is derived from recipeNameRe
 // and selectionRev, so editing the pattern invalidates every cache entry
@@ -131,5 +131,5 @@ func readRecipes(ctx context.Context, g *gitrepo.Repo) (Files, error) {
 	for i, n := range names {
 		files[n] = data[i]
 	}
-	return files, nil
+	return readIncludes(ctx, g, ents, files)
 }

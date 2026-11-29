@@ -143,7 +143,7 @@ func (ps *pass) parseUnit(pkg *manifest.PackageManifest, ru recipe.Unit, files f
 		return u
 	}
 	u.recipeFile = file
-	info, err := ps.recipeInfo(u, files[file])
+	info, err := ps.recipeInfo(u, files[file], files)
 	if err != nil {
 		u.fixed = &verdict{storage.StateBroken, err.Error()}
 		return u
@@ -191,7 +191,7 @@ func (ps *pass) serviceDeps(u *unit, data []byte) error {
 
 // recipeInfo parses a recipe, caching the result by (commit, recipe, flavor,
 // configuration).
-func (ps *pass) recipeInfo(u *unit, content []byte) (*recipe.Info, error) {
+func (ps *pass) recipeInfo(u *unit, content []byte, files fetch.Files) (*recipe.Info, error) {
 	key := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s", u.commit, u.recipeFile, u.pkg, u.flavor, ps.configHash)
 	ps.c.mu.Lock()
 	info, ok := ps.c.infos[key]
@@ -205,7 +205,7 @@ func (ps *pass) recipeInfo(u *unit, content []byte) (*recipe.Info, error) {
 	// that never match ("BuildConflicts: java-devel >= 18" kept java-21 in
 	// the build root of java-17-openjdk).
 	info, err := recipe.Parse(ps.worker, u.recipeFile, content,
-		recipe.Options{Package: u.pkg, Flavor: u.flavor, ConflictDeps: true})
+		recipe.Options{Package: u.pkg, Flavor: u.flavor, ConflictDeps: true, Include: recipe.FileIncluder(files)})
 	if err != nil {
 		return nil, err
 	}

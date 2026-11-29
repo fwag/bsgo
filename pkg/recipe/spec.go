@@ -44,7 +44,7 @@ func parseSpec(cfg *buildconfig.Config, file, content string, opt Options) *Info
 	}
 	var packs []string
 	s.info.Warnings = buildconfig.WalkSpec(cfg, content,
-		buildconfig.SpecOptions{BuildFlavor: opt.Flavor, ObsPackage: opt.Package},
+		buildconfig.SpecOptions{BuildFlavor: opt.Flavor, ObsPackage: opt.Package, Include: opt.Include},
 		func(line string, scope *buildconfig.SpecScope) { s.line(line, scope, &packs) })
 	info := s.info
 	if info.Name != "" {

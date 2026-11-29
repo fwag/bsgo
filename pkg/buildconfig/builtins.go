@@ -26,6 +26,11 @@ func (e *macroEngine) builtin(name string, args []string, tries int) string {
 		return luaMacro(name, args, e.warn)
 	}
 	switch name {
+	case "load":
+		if e.load != nil {
+			e.load(args[0])
+			return ""
+		}
 	case "expr":
 		v, _ := evalExpr(args[0], nil, e.warn)
 		return exprStringify(v)

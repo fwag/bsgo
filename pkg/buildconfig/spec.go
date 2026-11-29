@@ -27,6 +27,7 @@ var (
 	macrosCloseRe    = regexp.MustCompile(`(?i)^\s*:macros\s*$`)
 	wsRunRe          = regexp.MustCompile(`\s+`)
 	newlineRe        = regexp.MustCompile(`\n`)
+	includeRe        = regexp.MustCompile(`^\s*%include\s+(.*)\s*$`)
 )
 
 // inputLine is one logical input item: a physical line or a verbatim
@@ -112,7 +113,10 @@ type specParser struct {
 	multiDef  *string
 	multiCond *string
 	include   []string
-	out       []specLine
+	// includeNum counts consecutive %include statements; it is reset when
+	// the queue of pending lines drains (includenum in Build::Rpm::parse).
+	includeNum int
+	out        []specLine
 	// Spec mode (Build::Rpm::parse outside parsing_config): the build flavor
 	// and package name substituted for @BUILD_FLAVOR@ and @OBS_PACKAGE@, and
 	// the callback receiving every line that survived macro expansion and
@@ -120,6 +124,9 @@ type specParser struct {
 	flavor     string
 	obsPackage string
 	visit      func(line string)
+	// includer is the includecallback: it returns the content of the file
+	// named by a %include argument, or false when it is unavailable.
+	includer func(name string) (string, bool)
 }
 
 func (p *specParser) run(src []inputLine) []specLine {
@@ -130,6 +137,9 @@ func (p *specParser) run(src []inputLine) []specLine {
 		case len(p.include) > 0:
 			line = p.include[0]
 			p.include = p.include[1:]
+			if len(p.include) == 0 {
+				p.includeNum = 0
+			}
 			record = false
 		case len(src) > 0:
 			it := src[0]
@@ -179,6 +189,7 @@ func (p *specParser) processLine(line string, record bool) {
 	if p.handleIf(line) {
 		return
 	}
+	p.handleInclude(line)
 	p.finish(line, record)
 }
 
@@ -296,6 +307,29 @@ func (p *specParser) handleIf(line string) bool {
 		p.skipUnless(kind == "ifos", p.eng.macros["_target_os"], arg)
 	}
 	return true
+}
+
+// handleInclude ports the %include statement of Build::Rpm::parse: the lines
+// of the file are queued in front of the pending lines and parsed next, but
+// not recorded. At most 10 includes may be pending in a row.
+func (p *specParser) handleInclude(line string) {
+	if p.includer == nil {
+		return
+	}
+	m := includeRe.FindStringSubmatch(line)
+	if m == nil {
+		return
+	}
+	if p.includeNum >= 10 {
+		p.eng.warn("%include statment level too high, ignored")
+		return
+	}
+	p.includeNum++
+	data, ok := p.includer(m[1])
+	if !ok || data == "" || data == "0" {
+		return
+	}
+	p.include = append(splitRe(newlineRe, data), p.include...)
 }
 
 // skipUnless starts skipping when membership of value in the list arg does

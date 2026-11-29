@@ -85,6 +85,9 @@ type Options struct {
 	// ConflictDeps emits BuildConflicts as "!name" instead of "-name"
 	// ($Build::Rpm::conflictdeps).
 	ConflictDeps bool
+	// Include is the %include/%load file lookup (see FileIncluder); nil
+	// leaves both unevaluated.
+	Include func(name string) (string, bool)
 }
 
 // ErrUnsupported is matched by errors.Is for recipe types without a parser.

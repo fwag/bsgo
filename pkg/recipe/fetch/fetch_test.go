@@ -284,7 +284,7 @@ func TestFetchNonTipCommitFromStrictServer(t *testing.T) {
 
 // legacyPrefix is the key prefix of entries written before the selection id
 // existed: recipes/<sha256(url)>/<commit>/.
-const goldenSelection = "v47e30f5b"
+const goldenSelection = "vbba4c9a8"
 
 func legacyPrefix(t *testing.T, url, commit string) string {
 	t.Helper()
@@ -330,5 +330,45 @@ func TestSelectionKeyGolden(t *testing.T) {
 	parts := strings.Split(fetch.KeyPrefix(url, commit), "/")
 	if got, want := parts[1], goldenSelection; got != want {
 		t.Errorf("selection id %s, want %s: the file selection rule changed, so cached recipe sets are stale", got, want)
+	}
+}
+
+func TestFetchIncludedFiles(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	bare := filepath.Join(root, "repo.git")
+	if err := os.MkdirAll(work, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	git(t, work, "init", "-q", "-b", "main")
+	files := map[string]string{
+		"foo.spec":     "Name: foo\n%include %{_sourcedir}/common.inc\n%{load:/x/macros.inc}\n",
+		"common.inc":   "%include nested.inc\n",
+		"nested.inc":   "%define a 1\n",
+		"macros.inc":   "%define b 2\n",
+		"unrelated.sh": "#!/bin/sh\n",
+		"big.inc":      strings.Repeat("x", 100001),
+		"foo.tar.gz":   "tarball",
+	}
+	for n, c := range files {
+		if err := os.WriteFile(filepath.Join(work, n), []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, work, "add", ".")
+	git(t, work, "commit", "-q", "-m", "one")
+	commit := git(t, work, "rev-parse", "HEAD")
+	git(t, root, "clone", "-q", "--bare", work, bare)
+
+	got, err := (&fetch.Fetcher{}).Fetch(context.Background(), bare, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fetch.Files{}
+	for _, n := range []string{"foo.spec", "common.inc", "nested.inc", "macros.inc"} {
+		want[n] = []byte(files[n])
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %d files %v, want %v", len(got), keys(got), keys(want))
 	}
 }
