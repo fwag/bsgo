@@ -2,6 +2,7 @@ package buildconfig_test
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -171,13 +172,8 @@ func TestPathFromTarget(t *testing.T) {
 		{Project: "SUSE:SLFO:Base", Repo: "standard"},
 		{Project: "SUSE:SLFO:1.1", Repo: "standard", URL: "https://example.invalid/"},
 	}
-	if len(got) != len(want) {
-		t.Fatalf("got %v", got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("elem %d = %v, want %v", i, got[i], want[i])
-		}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 	if only, err := buildconfig.PathFromTarget(p, "no-deps"); err != nil || len(only) != 1 {
 		t.Errorf("no-deps: %v %v", only, err)
@@ -186,6 +182,53 @@ func TestPathFromTarget(t *testing.T) {
 		if _, err := buildconfig.PathFromTarget(p, bad); err == nil {
 			t.Errorf("%s: expected an error", bad)
 		}
+	}
+}
+
+func TestPathFromTargetCarriesArchs(t *testing.T) {
+	p := &manifest.ProjectManifest{
+		Project: manifest.ProjectInfo{Name: "own"},
+		Targets: map[string]manifest.BuildTarget{
+			"standard": {Architectures: []string{"x86_64", "i586"}, Dependencies: []manifest.DependencySource{
+				{Project: "base", Target: "standard", Archs: []string{"x86_64"}},
+				{URL: "u", Name: "boot/standard", Archs: []string{"i586"}},
+			}},
+		},
+	}
+	got, err := buildconfig.PathFromTarget(p, "standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		idx  int
+		arch string
+		want bool
+	}{
+		{0, "x86_64", true}, {0, "i586", true},
+		{1, "x86_64", true}, {1, "i586", false},
+		{2, "x86_64", false}, {2, "i586", true}, {2, "s390x", false},
+	}
+	for _, tt := range tests {
+		if g := got[tt.idx].AppliesTo(tt.arch); g != tt.want {
+			t.Errorf("elem %d AppliesTo(%s) = %v, want %v", tt.idx, tt.arch, g, tt.want)
+		}
+	}
+}
+
+func TestLayerIgnoresArchs(t *testing.T) {
+	load := loader(prj("a", &manifest.ProjectConfig{Prefer: []string{"pa"}}), prj("b", &manifest.ProjectConfig{Prefer: []string{"pb"}}))
+	plain := []buildconfig.PathElem{{Project: "b", Repo: "r"}, {Project: "a", Repo: "r"}}
+	filtered := []buildconfig.PathElem{{Project: "b", Repo: "r"}, {Project: "a", Repo: "r", Archs: []string{"i586"}}}
+	s1, w1, err := buildconfig.Layer("b", "r", plain, load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, w2, err := buildconfig.Layer("b", "r", filtered, load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s1 != s2 || w1 != w2 || !strings.Contains(s1, "pa") {
+		t.Errorf("archs changed config layering:\n%s\n---\n%s", s1, s2)
 	}
 }
 

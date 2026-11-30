@@ -3,6 +3,7 @@ package buildconfig
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,15 @@ type PathElem struct {
 	// URL is the external repository URL for url dependencies. It is not used
 	// for layering; the element is looked up by Project like any other.
 	URL string
+	// Archs restricts the element to these architectures for the package
+	// pool; empty means every architecture. It never affects config
+	// layering. The consumer's own element has no Archs.
+	Archs []string
+}
+
+// AppliesTo reports whether the element contributes packages for arch.
+func (e PathElem) AppliesTo(arch string) bool {
+	return manifest.DependencySource{Archs: e.Archs}.AppliesTo(arch)
 }
 
 // Loader returns the manifest of a project. A nil manifest with a nil error
@@ -43,9 +53,9 @@ func PathFromTarget(prj *manifest.ProjectManifest, repo string) ([]PathElem, err
 			if !ok || p == "" || r == "" {
 				return nil, fmt.Errorf("url dependency %q of %s/%s needs name \"project/repository\"", d.URL, prj.Project.Name, repo)
 			}
-			path = append(path, PathElem{Project: p, Repo: r, URL: d.URL})
+			path = append(path, PathElem{Project: p, Repo: r, URL: d.URL, Archs: slices.Clone(d.Archs)})
 		case d.Project != "" && d.Target != "":
-			path = append(path, PathElem{Project: d.Project, Repo: d.Target})
+			path = append(path, PathElem{Project: d.Project, Repo: d.Target, Archs: slices.Clone(d.Archs)})
 		default:
 			return nil, fmt.Errorf("dependency of %s/%s needs project and target, or url", prj.Project.Name, repo)
 		}
