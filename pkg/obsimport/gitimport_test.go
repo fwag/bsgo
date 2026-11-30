@@ -274,3 +274,44 @@ func TestRemoveDependency(t *testing.T) {
 		t.Errorf("deps = %+v", d)
 	}
 }
+
+func TestSetDependencyArchs(t *testing.T) {
+	prj := testProject()
+	std := prj.Targets["standard"]
+	std.Architectures = []string{"x86_64", "i586"}
+	prj.Targets["standard"] = std
+	if err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard"}, []string{"x86_64"}); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, target, key string
+		archs, wantPrev   []string
+		wantNow           []string
+		wantErr           bool
+	}{
+		{"unknown target", "nope", "n", nil, nil, nil, true},
+		{"unknown key", "standard", "zzz", nil, nil, nil, true},
+		{"restrict", "standard", "n", []string{"i586", "x86_64", "i586"}, []string{"x86_64"}, []string{"i586", "x86_64"}, false},
+		{"all archs", "standard", "n", nil, []string{"i586", "x86_64"}, nil, false},
+		{"project entry by key", "standard", "own/standard", []string{"i586"}, nil, []string{"i586"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prev, err := SetDependencyArchs(prj, tc.target, tc.key, tc.archs)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v", err)
+			}
+			if tc.wantErr {
+				return
+			}
+			if !reflect.DeepEqual(prev, tc.wantPrev) {
+				t.Errorf("previous = %v, want %v", prev, tc.wantPrev)
+			}
+			for _, d := range prj.Targets[tc.target].Dependencies {
+				if d.Key() == tc.key && !reflect.DeepEqual(d.Archs, tc.wantNow) {
+					t.Errorf("archs = %v, want %v", d.Archs, tc.wantNow)
+				}
+			}
+		})
+	}
+}

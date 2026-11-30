@@ -19,6 +19,8 @@ func newProjectDependencyCmd(store storage.Store, opts *OutputOptions) *cobra.Co
 		Short: "Manage the dependencies of a project target",
 	}
 	cmd.AddCommand(newProjectDependencyRemoveCmd(store, opts))
+	cmd.AddCommand(newProjectDependencySetCmd(store, opts))
+	cmd.AddCommand(newProjectDependencyListCmd(store, opts))
 	return cmd
 }
 
@@ -110,14 +112,7 @@ func removeDependency(ctx context.Context, store storage.Store, project, target,
 	}
 	remaining := []string{}
 	for _, d := range prj.Targets[target].Dependencies {
-		switch {
-		case d.Name != "":
-			remaining = append(remaining, d.Name)
-		case d.URL != "":
-			remaining = append(remaining, d.URL)
-		default:
-			remaining = append(remaining, d.Project+"/"+d.Target)
-		}
+		remaining = append(remaining, d.Key())
 	}
 	return &dependencyRemoveOutput{Project: project, Target: target, Name: name, Removed: true, DryRun: dryRun, Remaining: remaining}, nil
 }

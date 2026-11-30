@@ -355,6 +355,34 @@ func normalizeArchs(archs []string) []string {
 	return slices.Compact(out)
 }
 
+// SetDependencyArchs sets the architecture restriction of the one dependency of
+// target whose Key matches key and returns the previous restriction. archs is
+// sorted and deduplicated; empty means every architecture. The result is not
+// validated; call ValidateDependencies.
+func SetDependencyArchs(prj *manifest.ProjectManifest, target, key string, archs []string) (previous []string, err error) {
+	bt, ok := prj.Targets[target]
+	if !ok {
+		return nil, fmt.Errorf("target %q is not a target of %s", target, prj.Project.Name)
+	}
+	idx := -1
+	for i, d := range bt.Dependencies {
+		if d.Key() != key {
+			continue
+		}
+		if idx >= 0 {
+			return nil, fmt.Errorf("target %q of %s has several dependencies named %q", target, prj.Project.Name, key)
+		}
+		idx = i
+	}
+	if idx < 0 {
+		return nil, fmt.Errorf("target %q of %s has no dependency named %q", target, prj.Project.Name, key)
+	}
+	previous = bt.Dependencies[idx].Archs
+	bt.Dependencies[idx].Archs = normalizeArchs(archs)
+	prj.Targets[target] = bt
+	return previous, nil
+}
+
 // RemoveDependency drops the dependency named name from target and reports
 // whether one was removed.
 func RemoveDependency(prj *manifest.ProjectManifest, target, name string) (bool, error) {
