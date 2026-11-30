@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/openSUSE/bsgo/pkg/constraints"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -580,6 +581,75 @@ type DependencySource struct {
 	// _project/_repository when layering configs (for example
 	// "SUSE:SLFO:1.1/standard").
 	Name string `yaml:"name,omitempty"`
+	// Archs restricts the entry to these scheduler architectures of the
+	// target (OBS <download arch>); empty means every architecture.
+	Archs []string `yaml:"archs,omitempty"`
+}
+
+// AppliesTo reports whether the entry contributes to the pool of arch. An
+// entry without Archs applies to every architecture.
+func (d DependencySource) AppliesTo(arch string) bool {
+	if len(d.Archs) == 0 {
+		return true
+	}
+	for _, a := range d.Archs {
+		if a == arch {
+			return true
+		}
+	}
+	return false
+}
+
+// Key is the identifier of the entry: Name, else URL, else "project/target".
+func (d DependencySource) Key() string {
+	switch {
+	case d.Name != "":
+		return d.Name
+	case d.URL != "":
+		return d.URL
+	default:
+		return d.Project + "/" + d.Target
+	}
+}
+
+// ValidateDependencies checks the dependency entries of every target: url
+// entries need a name, project entries need project and target, and archs must
+// be non-empty strings, unique, and architectures of the target. It is called
+// where projects are written, not when they are parsed.
+func (prj *ProjectManifest) ValidateDependencies() error {
+	for _, tn := range slices.Sorted(maps.Keys(prj.Targets)) {
+		t := prj.Targets[tn]
+		for _, d := range t.Dependencies {
+			if err := d.validate(t.Architectures); err != nil {
+				return fmt.Errorf("target %q dependency %q: %w", tn, d.Key(), err)
+			}
+		}
+	}
+	return nil
+}
+
+func (d DependencySource) validate(targetArchs []string) error {
+	switch {
+	case d.URL != "":
+		if d.Name == "" {
+			return errors.New("url dependency needs a name \"project/repository\"")
+		}
+	case d.Project == "" || d.Target == "":
+		return errors.New("dependency needs project and target, or url")
+	}
+	seen := map[string]bool{}
+	for _, a := range d.Archs {
+		switch {
+		case a == "":
+			return errors.New("archs contains an empty entry")
+		case seen[a]:
+			return fmt.Errorf("archs lists %q more than once", a)
+		case !slices.Contains(targetArchs, a):
+			return fmt.Errorf("arch %q is not an architecture of the target", a)
+		}
+		seen[a] = true
+	}
+	return nil
 }
 
 type TargetFlags struct {

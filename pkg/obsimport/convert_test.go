@@ -1,6 +1,7 @@
 package obsimport_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -216,7 +217,7 @@ func TestParseMeta(t *testing.T) {
 		t.Errorf("project = %+v", m.Project)
 	}
 	std, img := m.Targets["standard"], m.Targets["images"]
-	if len(std.Architectures) != 2 || len(std.Dependencies) != 1 || std.Dependencies[0] != (manifest.DependencySource{Project: "base", Target: "standard"}) {
+	if len(std.Architectures) != 2 || len(std.Dependencies) != 1 || !reflect.DeepEqual(std.Dependencies[0], manifest.DependencySource{Project: "base", Target: "standard"}) {
 		t.Errorf("standard = %+v", std)
 	}
 	if !std.Flags.Build || !std.Flags.Publish || img.Flags.Build || img.Flags.Publish {

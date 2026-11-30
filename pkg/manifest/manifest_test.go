@@ -595,3 +595,107 @@ func TestParsePackageBuildConstraints(t *testing.T) {
 		})
 	}
 }
+
+func TestDependencySourceNoArchsRoundTripIsByteIdentical(t *testing.T) {
+	const in = `schema_version: v1
+project:
+    name: p
+targets:
+    standard:
+        architectures:
+            - x86_64
+            - i586
+        dependencies:
+            - url: http://127.0.0.1:8088/
+              type: rpm-md
+              name: SUSE:SLFO:1.1/standard
+            - project: base
+              target: standard
+`
+	prj, err := manifest.ParseProject([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := yaml.Marshal(prj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "name: SUSE:SLFO:1.1/standard\n") || strings.Contains(string(out), "archs") {
+		t.Fatalf("unexpected output:\n%s", out)
+	}
+	prj2, err := manifest.ParseProject(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out2, _ := yaml.Marshal(prj2)
+	if string(out) != string(out2) {
+		t.Fatalf("round trip not stable:\n%s\n---\n%s", out, out2)
+	}
+	for _, d := range prj.Targets["standard"].Dependencies {
+		if d.Archs != nil || !d.AppliesTo("x86_64") || !d.AppliesTo("anything") {
+			t.Fatalf("entry without archs must apply to all: %+v", d)
+		}
+	}
+}
+
+func TestDependencySourceArchsRoundTripAndAppliesTo(t *testing.T) {
+	d := manifest.DependencySource{URL: "u", Name: "a/b", Archs: []string{"i586"}}
+	data, err := yaml.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back manifest.DependencySource
+	if err := yaml.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(d, back) || !d.AppliesTo("i586") || d.AppliesTo("x86_64") {
+		t.Fatalf("got %+v", back)
+	}
+}
+
+func TestDependencySourceKey(t *testing.T) {
+	tests := []struct {
+		d    manifest.DependencySource
+		want string
+	}{
+		{manifest.DependencySource{URL: "u", Name: "a/b"}, "a/b"},
+		{manifest.DependencySource{URL: "u"}, "u"},
+		{manifest.DependencySource{Project: "p", Target: "t"}, "p/t"},
+	}
+	for _, tt := range tests {
+		if got := tt.d.Key(); got != tt.want {
+			t.Errorf("Key(%+v) = %q, want %q", tt.d, got, tt.want)
+		}
+	}
+}
+
+func TestValidateDependencies(t *testing.T) {
+	tests := []struct {
+		name    string
+		dep     manifest.DependencySource
+		wantErr string
+	}{
+		{"none", manifest.DependencySource{URL: "u", Name: "a/b"}, ""},
+		{"valid archs", manifest.DependencySource{URL: "u", Name: "a/b", Archs: []string{"i586"}}, ""},
+		{"project archs", manifest.DependencySource{Project: "p", Target: "t", Archs: []string{"x86_64", "i586"}}, ""},
+		{"url without name", manifest.DependencySource{URL: "u"}, "needs a name"},
+		{"project without target", manifest.DependencySource{Project: "p"}, "needs project and target"},
+		{"empty arch", manifest.DependencySource{URL: "u", Name: "a/b", Archs: []string{""}}, "empty"},
+		{"duplicate", manifest.DependencySource{URL: "u", Name: "a/b", Archs: []string{"i586", "i586"}}, "more than once"},
+		{"foreign arch", manifest.DependencySource{URL: "u", Name: "a/b", Archs: []string{"s390x"}}, "not an architecture"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prj := &manifest.ProjectManifest{Targets: map[string]manifest.BuildTarget{
+				"standard": {Architectures: []string{"x86_64", "i586"}, Dependencies: []manifest.DependencySource{tt.dep}},
+			}}
+			err := prj.ValidateDependencies()
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
