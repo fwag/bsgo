@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -185,6 +186,29 @@ func checkBootstrap(t *testing.T, out string, want bool) {
 	}
 }
 
+func TestImportOBSGitBootstrapArchs(t *testing.T) {
+	repo := syntheticSuperproject(t)
+	out := filepath.Join(t.TempDir(), "out")
+	_, stderr, err := runCLI(t, storage.NewMemoryStore(), "import-obs-git", "--repo", repo, "--ref", "rel", "--out", out,
+		"--bootstrap-url", "http://b/", "--bootstrap-name", "OLD:1.1/standard", "--bootstrap-targets", "standard",
+		"--bootstrap-archs", "x86_64,x86_64")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "project.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prj, err := manifest.ParseProject(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := prj.Targets["standard"].Dependencies
+	if len(deps) != 2 || !reflect.DeepEqual(deps[1].Archs, []string{"x86_64"}) || deps[0].Archs != nil {
+		t.Errorf("standard deps = %+v", deps)
+	}
+}
+
 func TestImportOBSGitErrors(t *testing.T) {
 	repo := syntheticSuperproject(t)
 	out := filepath.Join(t.TempDir(), "out")
@@ -199,6 +223,8 @@ func TestImportOBSGitErrors(t *testing.T) {
 		{"bootstrap url without targets", append(base, "--ref", "rel", "--bootstrap-url", "http://b/", "--bootstrap-name", "n")},
 		{"bootstrap name without url", append(base, "--ref", "rel", "--bootstrap-name", "n")},
 		{"bootstrap unknown target", append(base, "--ref", "rel", "--bootstrap-url", "http://b/", "--bootstrap-name", "n", "--bootstrap-targets", "zzz")},
+		{"bootstrap archs without url", append(base, "--ref", "rel", "--bootstrap-archs", "x86_64")},
+		{"bootstrap arch not of target", append(base, "--ref", "rel", "--bootstrap-url", "http://b/", "--bootstrap-name", "n", "--bootstrap-targets", "standard", "--bootstrap-archs", "i586")},
 		{"missing meta file", append(base, "--ref", "rel", "--meta", filepath.Join(t.TempDir(), "none"))},
 	}
 	for _, tc := range tests {
@@ -401,5 +427,34 @@ func TestImportOBSGitPackageOverrides(t *testing.T) {
 				t.Errorf("beta sandbox = %q, want %q", got, tc.wantBeta)
 			}
 		})
+	}
+}
+
+const badArchsProject = `schema_version: v1
+project:
+  name: test:bad
+targets:
+  standard:
+    architectures: [x86_64]
+    dependencies:
+      - url: http://b/
+        name: OLD:1.1/standard
+        archs: [i586]
+`
+
+func TestProjectWritersRejectInvalidDependencyArchs(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "project.yaml"), []byte(badArchsProject), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.NewMemoryStore()
+	if _, _, err := runCLI(t, store, "add", filepath.Join(dir, "project.yaml")); err == nil || !strings.Contains(err.Error(), "not an architecture") {
+		t.Errorf("project add: %v", err)
+	}
+	if stdout, _, err := runCLI(t, store, "apply", dir, "--json"); err == nil && !strings.Contains(stdout, "not an architecture") {
+		t.Errorf("project apply accepted invalid archs: %s", stdout)
+	}
+	if _, err := store.GetProject(context.Background(), "test:bad"); err == nil {
+		t.Error("invalid project was stored")
 	}
 }

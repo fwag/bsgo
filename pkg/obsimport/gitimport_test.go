@@ -1,6 +1,7 @@
 package obsimport
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -172,7 +173,7 @@ func TestAddBootstrapDependency(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			prj := testProject()
-			err := AddBootstrapDependency(prj, "http://b/", tc.dep, tc.targets)
+			err := AddBootstrapDependency(prj, "http://b/", tc.dep, tc.targets, nil)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v", err)
 			}
@@ -193,19 +194,63 @@ func TestAddBootstrapDependency(t *testing.T) {
 	}
 }
 
+func TestAddBootstrapDependencyArchs(t *testing.T) {
+	tests := []struct {
+		name    string
+		archs   []string
+		want    []string
+		wantErr bool
+	}{
+		{"none means all", nil, nil, false},
+		{"sorted and deduplicated", []string{"x86_64", "i586", "x86_64"}, []string{"i586", "x86_64"}, false},
+		{"one", []string{"i586"}, []string{"i586"}, false},
+		{"foreign arch", []string{"s390x"}, nil, true},
+		{"empty arch", []string{""}, nil, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prj := testProject()
+			for _, tg := range []string{"standard", "images"} {
+				bt := prj.Targets[tg]
+				bt.Architectures = []string{"x86_64", "i586"}
+				prj.Targets[tg] = bt
+			}
+			err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard", "images"}, tc.archs)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v", err)
+			}
+			if tc.wantErr {
+				if len(prj.Targets["standard"].Dependencies) != 1 || len(prj.Targets["images"].Dependencies) != 0 {
+					t.Fatal("project modified despite error")
+				}
+				return
+			}
+			for _, tg := range []string{"standard", "images"} {
+				deps := prj.Targets[tg].Dependencies
+				if got := deps[len(deps)-1].Archs; !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("%s archs = %v, want %v", tg, got, tc.want)
+				}
+			}
+			if err := prj.ValidateDependencies(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 func TestAddBootstrapDependencyTwiceFails(t *testing.T) {
 	prj := testProject()
-	if err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard"}); err != nil {
+	if err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard"}); err == nil {
+	if err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard"}, nil); err == nil {
 		t.Fatal("duplicate name accepted")
 	}
 }
 
 func TestRemoveDependency(t *testing.T) {
 	prj := testProject()
-	if err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard"}); err != nil {
+	if err := AddBootstrapDependency(prj, "http://b/", "n", []string{"standard"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {

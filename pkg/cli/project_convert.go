@@ -106,6 +106,9 @@ func runConvertOBS(cmd *cobra.Command, f *convertOBSFlags, opts *OutputOptions) 
 		}
 		verified = true
 	}
+	if err := res.Manifest.ValidateDependencies(); err != nil {
+		return err
+	}
 	data, err := yaml.Marshal(res.Manifest)
 	if err != nil {
 		return fmt.Errorf("encode manifest: %w", err)

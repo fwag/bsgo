@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -312,10 +313,14 @@ func newPackage(l Gitlink, m Submodule, res URLResolver, defaultBranch string) (
 
 // AddBootstrapDependency appends a URL dependency named name after the
 // existing dependencies of each listed target (Bootstrap Dependency, plan D4).
-func AddBootstrapDependency(prj *manifest.ProjectManifest, url, name string, targets []string) error {
+// A non-empty archs restricts it to those architectures (sorted, deduplicated);
+// each must be an architecture of every listed target. Nothing is modified
+// when an error is returned.
+func AddBootstrapDependency(prj *manifest.ProjectManifest, url, name string, targets, archs []string) error {
 	if url == "" || name == "" || len(targets) == 0 {
 		return errors.New("a bootstrap dependency needs url, name and at least one target")
 	}
+	archs = normalizeArchs(archs)
 	for _, t := range targets {
 		bt, ok := prj.Targets[t]
 		if !ok {
@@ -326,10 +331,28 @@ func AddBootstrapDependency(prj *manifest.ProjectManifest, url, name string, tar
 				return fmt.Errorf("target %q already has a dependency named %q", t, name)
 			}
 		}
-		bt.Dependencies = append(bt.Dependencies, manifest.DependencySource{URL: url, Type: "rpm-md", Name: name})
+		for _, a := range archs {
+			if a == "" || !slices.Contains(bt.Architectures, a) {
+				return fmt.Errorf("bootstrap arch %q is not an architecture of target %q", a, t)
+			}
+		}
+	}
+	for _, t := range targets {
+		bt := prj.Targets[t]
+		bt.Dependencies = append(bt.Dependencies, manifest.DependencySource{URL: url, Type: "rpm-md", Name: name, Archs: slices.Clone(archs)})
 		prj.Targets[t] = bt
 	}
 	return nil
+}
+
+// normalizeArchs returns archs sorted and deduplicated; nil when empty.
+func normalizeArchs(archs []string) []string {
+	if len(archs) == 0 {
+		return nil
+	}
+	out := slices.Clone(archs)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // RemoveDependency drops the dependency named name from target and reports

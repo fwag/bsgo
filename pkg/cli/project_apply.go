@@ -78,6 +78,10 @@ func applyDir(ctx context.Context, store storage.Store, dir string, dryRun bool)
 		fail(prjFile, err)
 		return out
 	}
+	if err := prj.ValidateDependencies(); err != nil {
+		fail(prjFile, err)
+		return out
+	}
 	out.Project = prj.Project.Name
 	if !dryRun {
 		if err := store.UpsertProject(ctx, prj); err != nil {

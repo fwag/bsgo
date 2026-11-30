@@ -51,6 +51,10 @@ func newProjectAddCmd(store storage.Store, opts *OutputOptions) *cobra.Command {
 				return fmt.Errorf("invalid project manifest: %w", err)
 			}
 
+			if err := prj.ValidateDependencies(); err != nil {
+				return fmt.Errorf("invalid project manifest: %w", err)
+			}
+
 			if err := store.UpsertProject(ctx, prj); err != nil {
 				return fmt.Errorf("failed to store project: %w", err)
 			}

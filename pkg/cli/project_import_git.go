@@ -54,6 +54,11 @@ reported (stderr, "unused_overrides" in --json).
 Bootstrap Dependency: --bootstrap-url with --bootstrap-name and --bootstrap-targets appends
 a url dependency after the project's own path entries on each listed target. Remove it later
 with "bsgo project dependency remove". No default target is assumed.
+--bootstrap-archs restricts it to the listed architectures of the target (OBS <download arch>
+equivalent), for example "--bootstrap-archs i586" when only i586 still takes its build tools from
+the bootstrap repository; without it the dependency applies to every architecture. Package-pool
+only: the project config is still layered from the dependency for all architectures. Change it
+later with "bsgo project dependency set".
 
 Apply the result to a control plane with "bsgo project apply <out>".
 With --json, stdout carries one JSON document and nothing else.`
@@ -66,6 +71,11 @@ const importOBSGitExample = `  # Import SLFO 1.2 (the _meta is not in the repo, 
   bsgo project import-obs-git --repo ~/packages/SLFO --ref origin/slfo-1.2 --meta _meta --out ./out \
     --bootstrap-url http://builder:8088/ --bootstrap-name SUSE:SLFO:1.1/standard --bootstrap-targets standard
 
+  # Same, but only i586 keeps resolving against SLFO 1.1
+  bsgo project import-obs-git --repo ~/packages/SLFO --ref origin/slfo-1.2 --meta _meta --out ./out \
+    --bootstrap-url http://builder:8088/ --bootstrap-name SUSE:SLFO:1.1/standard --bootstrap-targets standard \
+    --bootstrap-archs i586
+
   # Check what would be generated, machine-readable
   bsgo project import-obs-git --repo ~/packages/SLFO --ref origin/slfo-1.2 --meta _meta --out ./out --dry-run --json`
 
@@ -73,7 +83,7 @@ type importGitFlags struct {
 	repo, ref, out, meta, prjconfPath, giteaBase string
 	defaultBranch                                string
 	bootstrapURL, bootstrapName                  string
-	bootstrapTargets                             []string
+	bootstrapTargets, bootstrapArchs             []string
 	verifyArches                                 []string
 	dryRun, force, noVerify                      bool
 }
@@ -109,6 +119,7 @@ func newProjectImportOBSGitCmd(opts *OutputOptions) *cobra.Command {
 	fl.StringVar(&f.defaultBranch, "default-branch", "", "branch for submodules without a branch in .gitmodules (default: leave unset)")
 	fl.StringVar(&f.bootstrapURL, "bootstrap-url", "", "URL of the Bootstrap Dependency repository")
 	fl.StringVar(&f.bootstrapName, "bootstrap-name", "", "stable name of the Bootstrap Dependency, for example SUSE:SLFO:1.1/standard")
+	fl.StringSliceVar(&f.bootstrapArchs, "bootstrap-archs", nil, "restrict the Bootstrap Dependency to these architectures, for example i586 (default: every architecture of the target; needs --bootstrap-url)")
 	fl.StringSliceVar(&f.bootstrapTargets, "bootstrap-targets", nil, "targets receiving the Bootstrap Dependency (required with --bootstrap-url)")
 	fl.StringSliceVar(&f.verifyArches, "verify-arch", nil, "extra architectures for the round-trip gate")
 	fl.BoolVar(&f.dryRun, "dry-run", false, "convert and verify, but write nothing")
@@ -122,8 +133,8 @@ func newProjectImportOBSGitCmd(opts *OutputOptions) *cobra.Command {
 
 func (f *importGitFlags) validate() error {
 	if f.bootstrapURL == "" {
-		if f.bootstrapName != "" || len(f.bootstrapTargets) > 0 {
-			return errors.New("--bootstrap-name and --bootstrap-targets need --bootstrap-url")
+		if f.bootstrapName != "" || len(f.bootstrapTargets) > 0 || len(f.bootstrapArchs) > 0 {
+			return errors.New("--bootstrap-name, --bootstrap-targets and --bootstrap-archs need --bootstrap-url")
 		}
 		return nil
 	}
@@ -207,9 +218,12 @@ func importProject(ctx context.Context, src *obsimport.GitSource, f *importGitFl
 		verified = true
 	}
 	if f.bootstrapURL != "" {
-		if err := obsimport.AddBootstrapDependency(res.Manifest, f.bootstrapURL, f.bootstrapName, f.bootstrapTargets); err != nil {
+		if err := obsimport.AddBootstrapDependency(res.Manifest, f.bootstrapURL, f.bootstrapName, f.bootstrapTargets, f.bootstrapArchs); err != nil {
 			return nil, nil, false, err
 		}
+	}
+	if err := res.Manifest.ValidateDependencies(); err != nil {
+		return nil, nil, false, err
 	}
 	return res.Manifest, res, verified, nil
 }
