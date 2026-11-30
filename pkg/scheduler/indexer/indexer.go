@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/openSUSE/bsgo/pkg/bininfo"
 	"github.com/openSUSE/bsgo/pkg/buildconfig"
 	"github.com/openSUSE/bsgo/pkg/scheduler/buildrepo"
@@ -190,8 +191,12 @@ func (ix *Indexer) lease(ctx context.Context, p buildrepo.Prpa) (coord.Lease, er
 		sleep = time.Sleep
 	}
 	key := "index/" + p.String()
+	// A lease is re-taken without waiting by the same owner, so every
+	// acquisition needs its own owner or concurrent writers of this process
+	// would share the lease and overwrite each other's index.
+	owner := ix.Owner + "/" + uuid.NewString()
 	for range leaseAttempts {
-		l, err := ix.Leases.TryLease(ctx, key, ix.Owner)
+		l, err := ix.Leases.TryLease(ctx, key, owner)
 		if err == nil {
 			return l, nil
 		}

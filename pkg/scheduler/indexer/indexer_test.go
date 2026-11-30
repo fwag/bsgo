@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/openSUSE/bsgo/pkg/bininfo"
 	"github.com/openSUSE/bsgo/pkg/scheduler/buildrepo"
@@ -192,5 +195,29 @@ func TestEventRoundTrip(t *testing.T) {
 	}
 	if _, err := indexer.DecodeEvent([]byte(`{"project":"a"}`)); err == nil {
 		t.Error("an incomplete event must be rejected")
+	}
+}
+
+func TestConcurrentIntegrateKeepsEveryUnit(t *testing.T) {
+	e := newEnv(t)
+	e.ix.Sleep = func(time.Duration) { time.Sleep(time.Millisecond) }
+	const units = 12
+	arts := make([][]indexer.Artifact, units)
+	for i := range units {
+		arts[i] = e.upload(fmt.Sprintf("u%02d", i), rpm(fmt.Sprintf("u%02d", i), "1"))
+	}
+	var wg sync.WaitGroup
+	for i := range units {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := e.integrate(fmt.Sprintf("u%02d", i), arts[i]); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := len(e.names()); got != units {
+		t.Fatalf("index holds %d binaries, want %d: concurrent writers lost updates", got, units)
 	}
 }
