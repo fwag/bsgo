@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,9 +61,13 @@ func (f *fakeIndexes) Index(_ context.Context, p checker.Prpa) (*buildrepo.Index
 	return &buildrepo.Index{}, nil
 }
 
-type fakeDoD struct{ blob solv.RepoBlob }
+type fakeDoD struct {
+	blob  solv.RepoBlob
+	calls atomic.Int32
+}
 
 func (f *fakeDoD) Get(_ context.Context, url string) (solv.RepoBlob, error) {
+	f.calls.Add(1)
 	if url != bootURL {
 		return solv.RepoBlob{}, fmt.Errorf("unexpected url %s", url)
 	}

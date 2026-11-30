@@ -143,7 +143,7 @@ func (e *Events) Dependents(ctx context.Context, p Prpa) ([]Prpa, error) {
 
 func pathHas(path []buildconfig.PathElem, p Prpa) bool {
 	for _, el := range path {
-		if el.URL == "" && el.Project == p.Project && el.Repo == p.Repo {
+		if el.URL == "" && el.AppliesTo(p.Arch) && el.Project == p.Project && el.Repo == p.Repo {
 			return true
 		}
 	}

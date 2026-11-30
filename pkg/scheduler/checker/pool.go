@@ -18,10 +18,15 @@ type poolSource struct {
 // buildPool builds the dependency pool: the prpa's own build repository
 // first, then the path elements in order. A name present in an earlier
 // repository hides the same name in later ones, so binaries built in this
-// prpa shadow a Bootstrap Dependency of the same name.
+// prpa shadow a Bootstrap Dependency of the same name. Elements restricted to
+// other architectures (dependency archs) are skipped: no repository is loaded
+// and no download is made for them. Config layering is not affected.
 func (ps *pass) buildPool() error {
 	var blobs []solv.RepoBlob
 	for _, el := range ps.path {
+		if !el.AppliesTo(ps.prpa.Arch) {
+			continue
+		}
 		blob, src, ok, err := ps.pathRepo(el)
 		if err != nil {
 			return err
