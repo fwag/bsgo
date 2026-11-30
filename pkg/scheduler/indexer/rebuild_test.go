@@ -53,7 +53,7 @@ func TestRebuildMatchesIncrementalIndex(t *testing.T) {
 
 	before := len(e.blobs.Keys())
 	dry, err := e.ix.Rebuild(ctx, e.prpa, units, true)
-	if err != nil || dry.Changed || !dry.DryRun || dry.Binaries != len(inc.Entries) || len(e.blobs.Keys()) != before {
+	if err != nil || dry.Changed != (dry.OldHash != dry.NewHash) || !dry.DryRun || dry.Binaries != len(inc.Entries) || len(e.blobs.Keys()) != before {
 		t.Fatalf("dry run: %+v, %v (objects %d -> %d)", dry, err, before, len(e.blobs.Keys()))
 	}
 	res, err := e.ix.Rebuild(ctx, e.prpa, units, false)
@@ -82,5 +82,64 @@ func TestRebuildMatchesIncrementalIndex(t *testing.T) {
 	}
 	if _, err := e.ix.Rebuild(ctx, e.prpa, []string{"missing"}, true); err == nil {
 		t.Error("a unit without bininfo.json must fail the rebuild")
+	}
+}
+
+func TestRebuildKeepsImportUnits(t *testing.T) {
+	ctx := context.Background()
+	e := newExportEnv(t)
+	i686 := rpmArch("glibc", "2.40", "i686")
+	lib32 := rpmArch("glibc-32bit", "2.40", "x86_64")
+	lib32.Requires = []bininfo.Dep{{Name: "glibc-feature"}}
+	if _, err := e.integrate("glibc", e.upload("glibc", i686, lib32)); err != nil {
+		t.Fatal(err)
+	}
+	x86 := buildrepo.Prpa{Project: e.prpa.Project, Repo: e.prpa.Repo, Arch: "x86_64"}
+	native := e.prpa
+	e.prpa = x86
+	if _, err := e.integrate("app", e.upload("app", rpm("app", "1"))); err != nil {
+		t.Fatal(err)
+	}
+	e.prpa = native
+	cur, err := e.ix.Reader.Index(ctx, x86)
+	if err != nil || len(cur.Entries) != 2 {
+		t.Fatalf("setup: %d entries, %v", len(cur.Entries), err)
+	}
+	dry, err := e.ix.Rebuild(ctx, x86, []string{"app"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"glibc:import:i586"}; !slices.Equal(dry.KeptUnits, want) || dry.Units != 2 || dry.Binaries != 2 || dry.Changed != (dry.OldHash != dry.NewHash) {
+		t.Fatalf("dry run %+v, want kept %v, 2 units, 2 binaries, changed iff the hash differs", dry, want)
+	}
+	res, err := e.ix.Rebuild(ctx, x86, []string{"app"}, false)
+	if err != nil {
+		t.Fatalf("rebuild %+v, %v", res, err)
+	}
+	full, err := e.ix.Reader.Index(ctx, x86)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ie, _ := buildrepo.EncodeEntries(cur.Entries)
+	fe, _ := buildrepo.EncodeEntries(full.Entries)
+	if !slices.Equal(ie, fe) {
+		t.Errorf("entries changed: %v vs %v", cur.Entries, full.Entries)
+	}
+	_, reqs := solvSemantics(t, full.Solv)
+	if !slices.Contains(reqs, "glibc-32bit: glibc-feature") {
+		t.Errorf("dependency data of the kept unit is lost: %v", reqs)
+	}
+}
+
+func TestRebuildDryRunReportsChange(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	if _, err := e.integrate("a", e.upload("a", rpm("a", "1"))); err != nil {
+		t.Fatal(err)
+	}
+	e.upload("b", rpm("b", "1"))
+	dry, err := e.ix.Rebuild(ctx, e.prpa, []string{"a", "b"}, true)
+	if err != nil || !dry.Changed || !dry.DryRun || dry.OldHash == dry.NewHash {
+		t.Fatalf("dry run %+v, %v: a new unit must report changed", dry, err)
 	}
 }

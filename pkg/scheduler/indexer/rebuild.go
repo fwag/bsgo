@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 
@@ -20,9 +21,14 @@ type RebuildResult struct {
 	EntriesBytes int    `json:"entries_bytes"`
 	OldHash      string `json:"old_hash"`
 	NewHash      string `json:"new_hash"`
-	// Changed reports whether the pointer moved; always false for a dry run.
+	// Changed reports whether the rebuilt index differs from the current
+	// one (NewHash != OldHash); for a dry run nothing is written.
 	Changed bool `json:"changed"`
 	DryRun  bool `json:"dry_run"`
+	// KeptUnits lists the units of the current index that have no
+	// bininfo.json among the rebuilt units (import units exported from other
+	// architectures); their entries are carried over unchanged.
+	KeptUnits []string `json:"kept_units"`
 }
 
 // UnitsFromKeys extracts the unit names of prpa p from the object keys below
@@ -48,10 +54,19 @@ func UnitsFromKeys(p buildrepo.Prpa, keys []string) []string {
 // the bininfo.json of every unit in units instead of updating the current
 // blob incrementally. It writes nothing when dryRun is set.
 func (ix *Indexer) Rebuild(ctx context.Context, p buildrepo.Prpa, units []string, dryRun bool) (*RebuildResult, error) {
+	cur, err := ix.Reader.Index(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	bins, entries, err := ix.collectUnits(ctx, p, units)
 	if err != nil {
 		return nil, err
 	}
+	kbins, kentries, kept, err := ix.collectKept(ctx, cur.Entries, units)
+	if err != nil {
+		return nil, err
+	}
+	bins, entries = append(bins, kbins...), append(entries, kentries...)
 	blob, err := solv.BuildUnitSolv(p.Arch, bins)
 	if err != nil {
 		return nil, fmt.Errorf("index %s: %w", p, err)
@@ -61,15 +76,12 @@ func (ix *Indexer) Rebuild(ctx context.Context, p buildrepo.Prpa, units []string
 		return nil, err
 	}
 	res := &RebuildResult{
-		Prpa: p.String(), Units: len(units), Binaries: len(entries), DryRun: dryRun,
+		Prpa: p.String(), Units: len(units) + len(kept), Binaries: len(entries), DryRun: dryRun,
 		SolvBytes: len(blob), EntriesBytes: len(raw), NewHash: buildrepo.ContentHash(blob, raw),
+		OldHash: cur.Hash, KeptUnits: kept,
 	}
+	res.Changed = res.NewHash != res.OldHash
 	if dryRun {
-		cur, err := ix.Reader.Index(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		res.OldHash = cur.Hash
 		return res, nil
 	}
 	lease, err := ix.lease(ctx, p)
@@ -77,7 +89,7 @@ func (ix *Indexer) Rebuild(ctx context.Context, p buildrepo.Prpa, units []string
 		return nil, err
 	}
 	defer func() { _ = lease.Release(context.WithoutCancel(ctx)) }()
-	cur, err := ix.Reader.Index(ctx, p)
+	cur, err = ix.Reader.Index(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +103,63 @@ func (ix *Indexer) Rebuild(ctx context.Context, p buildrepo.Prpa, units []string
 		}
 	}
 	return res, nil
+}
+
+// collectKept returns the binaries and entries of the units in cur that are
+// not in rebuilt: import units, whose binaries were exported by a build of
+// another architecture and have no bininfo.json below this prpa. Their
+// dependency data comes from the bininfo.json next to the RPM they point at;
+// the entries are kept as they are. The unit names are returned sorted.
+func (ix *Indexer) collectKept(ctx context.Context, cur []buildrepo.Entry, rebuilt []string) ([]solv.UnitBinary, []buildrepo.Entry, []string, error) {
+	done := make(map[string]bool, len(rebuilt))
+	for _, u := range rebuilt {
+		done[u] = true
+	}
+	byDir := map[string][]buildrepo.Entry{}
+	units := map[string]bool{}
+	for _, e := range cur {
+		if done[e.Unit] {
+			continue
+		}
+		units[e.Unit] = true
+		dir := path.Dir(e.Key)
+		byDir[dir] = append(byDir[dir], e)
+	}
+	var bins []solv.UnitBinary
+	var entries []buildrepo.Entry
+	for dir, es := range byDir {
+		raw, err := ix.Blobs.GetObject(ctx, dir+"/"+bininfo.FileName)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reading %s/%s for kept unit %s: %w", dir, bininfo.FileName, es[0].Unit, err)
+		}
+		list, err := bininfo.Unmarshal(raw)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%s/%s: %w", dir, bininfo.FileName, err)
+		}
+		for _, e := range es {
+			b, ok := findBinary(list, e)
+			if !ok {
+				return nil, nil, nil, fmt.Errorf("%s/%s does not list %s of kept unit %s", dir, bininfo.FileName, e.Filename(), e.Unit)
+			}
+			bins = append(bins, solv.UnitBinary{Unit: e.Unit, BinInfo: b})
+			entries = append(entries, e)
+		}
+	}
+	kept := make([]string, 0, len(units))
+	for u := range units {
+		kept = append(kept, u)
+	}
+	sort.Strings(kept)
+	return bins, entries, kept, nil
+}
+
+func findBinary(list []bininfo.BinInfo, e buildrepo.Entry) (bininfo.BinInfo, bool) {
+	for _, b := range list {
+		if b.Filename == e.Filename() && b.SHA256 == e.SHA256 {
+			return b, true
+		}
+	}
+	return bininfo.BinInfo{}, false
 }
 
 // collectUnits reads the bininfo.json of each unit and returns the binaries

@@ -74,7 +74,7 @@ func TestAdminBuildRepoRebuild(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &res); err != nil {
 				t.Fatalf("stdout is not JSON: %v: %s", err, out.String())
 			}
-			if res.Units != tt.wantUnits || res.DryRun == tt.wantObjs || res.Changed != tt.wantObjs {
+			if res.Units != tt.wantUnits || res.DryRun == tt.wantObjs || !res.Changed {
 				t.Errorf("result %+v", res)
 			}
 			if wrote := len(blobs.Keys()) > before; wrote != tt.wantObjs {
