@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	v1 "github.com/openSUSE/bsgo/pkg/proto/v1"
 	"github.com/openSUSE/bsgo/pkg/scheduler/buildrepo"
@@ -72,6 +73,47 @@ type Handler struct {
 	// Signing is nil when no signing stage runs: successful jobs are then
 	// integrated directly.
 	Signing Signing
+
+	locks unitLocks
+}
+
+// unitLocks serializes the handling of the messages of one build unit. The
+// server handles messages concurrently, and the dispatcher's DISPATCHING and
+// the worker's BUILDING arrive within the same millisecond: without the lock
+// both read the row as scheduled and the last writer wins, which could leave
+// a running build recorded as dispatching.
+type unitLocks struct {
+	mu sync.Mutex
+	m  map[string]*unitLock
+}
+
+type unitLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lock blocks until the unit key is free and returns the function releasing it.
+func (u *unitLocks) lock(key string) func() {
+	u.mu.Lock()
+	if u.m == nil {
+		u.m = make(map[string]*unitLock)
+	}
+	l := u.m[key]
+	if l == nil {
+		l = &unitLock{}
+		u.m[key] = l
+	}
+	l.refs++
+	u.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		u.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(u.m, key)
+		}
+		u.mu.Unlock()
+	}
 }
 
 // Handle processes one raw status message. Messages that do not concern the
@@ -89,6 +131,7 @@ func (h *Handler) Handle(ctx context.Context, data []byte) error {
 	}
 	p := buildrepo.Prpa{Project: m.Project, Repo: m.Target, Arch: m.Architecture}
 	pkg, flavor := buildrepo.SplitUnit(m.Package)
+	defer h.locks.lock(p.Project + "/" + p.Repo + "/" + p.Arch + "/" + m.Package)()
 	cur, err := h.Store.GetBuildState(ctx, p.Project, p.Repo, p.Arch, pkg, flavor)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil // not a job of the checker
@@ -102,8 +145,8 @@ func (h *Handler) Handle(ctx context.Context, data []byte) error {
 	if lostJob(m.Phase) && !inFlight(cur.State) {
 		return nil // the checker already moved the unit on
 	}
-	if m.Phase == "DISPATCHING" && cur.JobID == m.JobID && cur.State == storage.StateBuilding {
-		return nil // the worker's start overtook the dispatcher's message
+	if cur.JobID == m.JobID && regresses(m.Phase, cur.State) {
+		return nil // a late or reordered message of the same job
 	}
 	row := h.nextRow(ctx, &m, p, pkg, flavor)
 	if err := h.Store.UpsertBuildState(ctx, row); err != nil {
@@ -122,6 +165,19 @@ func (h *Handler) Handle(ctx context.Context, data []byte) error {
 		return nil
 	}
 	return h.Dirty.JobFinished(ctx, p)
+}
+
+// regresses reports whether a DISPATCHING or BUILDING message of the job the
+// row already tracks would move the row backwards: the worker's start can
+// overtake the dispatcher's message, and neither may undo a finished job.
+func regresses(phase, state string) bool {
+	switch phase {
+	case "DISPATCHING":
+		return state != storage.StateScheduled && state != storage.StateDispatching
+	case "BUILDING":
+		return !inFlight(state)
+	}
+	return false
 }
 
 // lostJob reports whether the phase says the job did not run to an end.
