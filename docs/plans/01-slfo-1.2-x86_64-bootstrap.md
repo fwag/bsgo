@@ -236,6 +236,10 @@ component needs a shared filesystem.
   Note (plan 05): under `rebuild: local` removing the Bootstrap Dependency
   rebuilds nothing. When removing it, switch the target to transitive
   temporarily (`bsgo project target set`), let it converge, then set local again.
+  Note (plan 06): a dependency may be restricted to some architectures
+  (`archs`, `bsgo project dependency set`), so a Bootstrap Dependency can stay
+  for the architectures that still need it (for example i586) while the others
+  stop resolving against it.
 
 ---
 

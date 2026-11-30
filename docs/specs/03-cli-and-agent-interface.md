@@ -34,6 +34,8 @@ bsgo
 │   ├── convert-obs                     Convert an OBS _meta + prjconf into project.yaml (offline)
 │   ├── import-obs-git                  Import an OBS project kept in a git superproject (offline)
 │   ├── apply <dir>                     Upsert project.yaml and all package manifests of a directory
+│   ├── dependency list <project>       List the dependencies of a target with their archs
+│   ├── dependency set <project>        Restrict a dependency to some architectures
 │   └── dependency remove <project>     Remove a named dependency (e.g. the Bootstrap Dependency)
 ├── package
 │   ├── list <project>                  List packages within a project
@@ -111,14 +113,14 @@ bsgo project convert-obs --meta SUSE_SLFO_1.2.meta.xml --prjconf SUSE_SLFO_1.2.p
 ```bash
 bsgo project import-obs-git --repo <git dir> --ref <branch|commit> --out <dir> [--meta <_meta>]
         [--prjconf-path _config] [--gitea-base <url>] [--default-branch <b>]
-        [--bootstrap-url <url> --bootstrap-name <name> --bootstrap-targets <t>...]
+        [--bootstrap-url <url> --bootstrap-name <name> --bootstrap-targets <t>... [--bootstrap-archs <arch>...]]
         [--verify-arch <arch>...] [--dry-run] [--force] [--no-verify] [--json]
 ```
 
 Reads a superproject such as `products/SLFO` with git plumbing only (`rev-parse`, `ls-tree`, `show`; submodule directories may be empty) and writes `<out>/project.yaml` (same code path and round-trip gate as `convert-obs`) and one `<out>/packages/xx/<pkg>.yaml` per mode-160000 tree entry (`xx` per ADR 0001).
 
 - Package manifests hold the git URL from `.gitmodules` (relative URLs resolve against `--gitea-base`, else the `origin` remote of `--repo`, with git semantics), the `.gitmodules` branch (or `--default-branch`, else unset), and the full pinned commit id. They contain no `recipe` (auto-detected) and no `resources` (nothing in the source defines them); `build.enabled` is true. Per-package exclusions stay in the project's `build_flags` (`excludebuild:`).
-- `--bootstrap-url`, `--bootstrap-name` and `--bootstrap-targets` append a `url` dependency with that `name` after the project's own path entries on each listed target (Bootstrap Dependency). There is no default target.
+- `--bootstrap-url`, `--bootstrap-name` and `--bootstrap-targets` append a `url` dependency with that `name` after the project's own path entries on each listed target (Bootstrap Dependency). There is no default target. `--bootstrap-archs` (needs `--bootstrap-url`) restricts it to those architectures of the listed targets, sorted and deduplicated; without it the dependency applies to every architecture.
 - Packages in `.gitmodules` but not in the tree, or the reverse, are skipped with a diagnostic on stderr and listed in the JSON report (`packages.missing_in_tree`, `packages.missing_in_gitmodules`, `packages.skipped`).
 - `--json` prints one document `{"out","dry_run","project","verified","report","packages"}`; `project.yaml` is not overwritten without `--force`.
 
@@ -179,6 +181,19 @@ bsgo project dependency remove <project> --target <target> --name <name> [--yes]
 ```
 
 Removes the dependency with that `name` from one target of the stored project (used to drop the Bootstrap Dependency). Requires `--yes` unless `--dry-run`. Fails if the project, target or name does not exist.
+
+### 3.5 Per-architecture Dependencies (`bsgo project dependency set` / `list`)
+
+```bash
+bsgo project dependency set <project> --target <target> --name <key> (--archs a[,b] | --all-archs) [--yes] [--dry-run] [--json]
+bsgo project dependency list <project> --target <target> [--json]
+```
+
+`set` restricts one dependency to some architectures of its target (OBS `<download arch>` equivalent); `--all-archs` lifts the restriction. `--name` matches the entry key: its `name`, else its `url`, else `project/target`. Exactly one of `--archs` and `--all-archs` is required; `--yes` is required unless `--dry-run`. The modified project is validated before it is stored.
+
+Only the package pool and the dirty-marking of dependents are restricted; the project configuration of the dependency is still layered for every architecture. Under `rebuild: local` units that already succeeded are kept; under `transitive`/`direct` units built against binaries of a dependency that leaves their pool are rebuilt. The running server picks the change up at its next project resync or restart.
+
+`set --json` prints `{"project","target","name","archs","previous_archs","changed","dry_run"}`; an empty `archs` array means every architecture and arrays are never null. `list --json` prints `{"project","target","architectures","dependencies":[{"key","kind","url","project","target","type","archs"}]}`.
 
 ---
 

@@ -151,6 +151,7 @@ targets:
 | `targets.<name>.dependencies[].url` | string | Conditional | External RPM repository URL (handled via Download-on-Demand + S3 caching). |
 | `targets.<name>.dependencies[].type` | string | Conditional | External repository type (defaults to `rpm-md`). |
 | `targets.<name>.dependencies[].name` | string | Conditional | Required for `url` entries: stable `project/repository` name used as `%_repository`/`_project` when layering configs (e.g. `SUSE:SLFO:1.1/standard`). |
+| `targets.<name>.dependencies[].archs` | list[str] | No | Restricts the entry to these architectures of the target (OBS `<download arch>` equivalent); empty or absent means every architecture. Affects the package pool and dirty-marking only; project configuration is still layered for all architectures. Each value must be an architecture of the target, unique and non-empty; validated when a project is written (`project add`, `apply`, `dependency set`, importers), ignored when it does not match at runtime. Allowed on `url` and `project` entries. |
 | `targets.<name>.flags.build` | bool | No | Master build switch for target (default: `true`). |
 | `targets.<name>.flags.publish` | bool | No | Master repository publication switch (default: `true`). |
 | `targets.<name>.flags.debuginfo`| bool | No | Whether to extract and publish `debuginfo`/`debugsource` RPMs (default: `true`). |
