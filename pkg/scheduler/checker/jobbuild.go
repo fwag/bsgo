@@ -140,6 +140,15 @@ func (ps *pass) collectBdeps(u *unit, build *solv.ExpansionResult) ([]Bdep, *ver
 		sort.Strings(missing)
 		return nil, &verdict{storage.StateUnresolvable, "missing pre/vminstalls: " + strings.Join(unique(missing), ", ")}
 	}
+	// Like OBS (BuildJob::create: unify(pdeps, vmdeps, edeps, bdeps)) the
+	// meta expansion's packages join the job even when the build expansion
+	// chose other providers; each is described by the expansion that
+	// selected it, the build one first.
+	for _, p := range u.edeps.Packages {
+		if _, ok := byName[p.Name]; !ok {
+			byName[p.Name] = p
+		}
+	}
 	order := unique(concat(pre, vm, u.edeps.Names(), build.Names()))
 	flags := ps.flagSets(u)
 	out := make([]Bdep, 0, len(order))
@@ -209,7 +218,8 @@ func splitEVR(evr string) (epoch, version, release string) {
 // absolute URL in a DoD repository.
 func (ps *pass) source(p solv.ResolvedPackage) (BdepSource, int64, error) {
 	if p.SHA256 == "" {
-		return BdepSource{}, 0, fmt.Errorf("no sha256 checksum for %s", p.Name)
+		return BdepSource{}, 0, fmt.Errorf("no sha256 checksum for %q (%s, arch %s) from %s in its repository metadata",
+			p.Name, p.EVR, p.Arch, ps.repoLabel(p.Repo))
 	}
 	if p.Repo < 0 || p.Repo >= len(ps.sources) {
 		return BdepSource{}, 0, fmt.Errorf("package %s comes from an unknown repository", p.Name)
@@ -228,6 +238,15 @@ func (ps *pass) source(p solv.ResolvedPackage) (BdepSource, int64, error) {
 	}
 	url := strings.TrimSuffix(src.url, "/") + "/" + strings.TrimPrefix(p.Location, "/")
 	return BdepSource{URL: url}, 0, nil
+}
+
+// repoLabel names path repository i for diagnostics.
+func (ps *pass) repoLabel(i int) string {
+	if i < 0 || i >= len(ps.sources) {
+		return fmt.Sprintf("unknown repository #%d", i)
+	}
+	e := ps.sources[i].elem
+	return "repository " + e.Project + "/" + e.Repo
 }
 
 func (ps *pass) forcedAt(u *unit) (t time.Time) {

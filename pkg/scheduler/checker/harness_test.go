@@ -384,9 +384,11 @@ func rpmmdSolv(t *testing.T, bins []bininfo.BinInfo) []byte {
 	b.WriteString(`<?xml version="1.0"?><metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm">`)
 	for _, bi := range bins {
 		fmt.Fprintf(&b, `<package type="rpm"><name>%s</name><arch>%s</arch><version epoch="0" ver="%s" rel="%s"/>`+
-			`<checksum type="sha256" pkgid="YES">%s</checksum><location href="%s/%s"/>`+
-			`<format><rpm:provides><rpm:entry name="%s" flags="EQ" epoch="0" ver="%s" rel="%s"/></rpm:provides></format></package>`,
-			bi.Name, bi.Arch, bi.Version, bi.Release, bi.SHA256, bi.Arch, bi.Filename, bi.Name, bi.Version, bi.Release)
+			`<checksum type="sha256" pkgid="YES">%s</checksum><location href="%s/%s"/><format>`+
+			`<rpm:provides><rpm:entry name="%s" flags="EQ" epoch="0" ver="%s" rel="%s"/>%s</rpm:provides>`+
+			`<rpm:requires>%s</rpm:requires></format></package>`,
+			bi.Name, bi.Arch, bi.Version, bi.Release, bi.SHA256, bi.Arch, bi.Filename, bi.Name, bi.Version, bi.Release,
+			rpmmdEntries(bi.Provides), rpmmdEntries(bi.Requires))
 	}
 	b.WriteString(`</metadata>`)
 	blob, err := solv.RPMMDToSolv("boot", []byte(b.String()))
@@ -394,4 +396,13 @@ func rpmmdSolv(t *testing.T, bins []bininfo.BinInfo) []byte {
 		t.Fatal(err)
 	}
 	return blob
+}
+
+// rpmmdEntries renders unversioned dependency entries of an rpm-md package.
+func rpmmdEntries(deps []bininfo.Dep) string {
+	var b strings.Builder
+	for _, d := range deps {
+		fmt.Fprintf(&b, `<rpm:entry name="%s"/>`, d.Name)
+	}
+	return b.String()
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/openSUSE/bsgo/pkg/bininfo"
 	"github.com/openSUSE/bsgo/pkg/manifest"
+	"github.com/openSUSE/bsgo/pkg/scheduler/checker"
 )
 
 // A package named in Preinstall, VMinstall and the build dependencies is one
@@ -55,5 +56,42 @@ func TestBdepsAreOnePerNameWithMergedFlags(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The meta expansion and the build environment are separate solver runs: a
+// support package installed up front can satisfy a transitive dependency with
+// another provider than the preferred one the meta picked (daps on SLFO:
+// python3-base pulls python313-base before inkscape's python(abi) is
+// resolved to the preferred python311-base). Like OBS, the job installs the
+// union: the meta's package keeps its checksum and meta flag.
+func TestBdepsIncludeMetaPackagesOutsideBuildEnvironment(t *testing.T) {
+	impl := func(name string) bininfo.BinInfo {
+		b := binary(name, "1")
+		b.Provides = []bininfo.Dep{{Name: "virt"}}
+		return b
+	}
+	mid := binary("mid", "1")
+	mid.Requires = []bininfo.Dep{{Name: "virt"}}
+	supp := binary("supp", "1")
+	supp.Requires = []bininfo.Dep{{Name: "z-impl"}}
+	boot := []bininfo.BinInfo{impl("a-impl"), impl("z-impl"), mid, supp}
+	w := newWorld(t, boot, func(w *world) {
+		w.prj.PublicConfig = &manifest.ProjectConfig{Support: []string{"supp"}, Prefer: []string{"a-impl"}}
+	})
+	w.addPackage("app", map[string]string{"app.spec": spec("app", []string{"mid"})})
+	w.run()
+	got := map[string]checker.Bdep{}
+	for _, b := range w.wantJobs("app")[0].Bdeps {
+		if b.Name == "" || b.SHA256 == "" || b.Source.URL == "" {
+			t.Errorf("bdep without name, checksum or source: %+v", b)
+		}
+		got[b.Name] = b
+	}
+	if a, ok := got["a-impl"]; !ok || a.NotMeta {
+		t.Errorf("a-impl (meta only) = %+v, want a meta bdep", a)
+	}
+	if z, ok := got["z-impl"]; !ok || !z.NotMeta {
+		t.Errorf("z-impl (build only) = %+v, want a notmeta bdep", z)
 	}
 }
