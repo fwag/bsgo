@@ -32,7 +32,8 @@ type RebuildResult struct {
 }
 
 // UnitsFromKeys extracts the unit names of prpa p from the object keys below
-// ArtifactPrefix that are a unit's bininfo.json. The result is sorted.
+// ArtifactPrefix that are a unit's bininfo.json. The result is sorted and
+// holds artifact directory names, which Rebuild maps to units with UnitOfDir.
 func UnitsFromKeys(p buildrepo.Prpa, keys []string) []string {
 	prefix := strings.TrimSuffix(buildrepo.ArtifactPrefix(p, ""), "/")
 	var units []string
@@ -112,8 +113,8 @@ func (ix *Indexer) Rebuild(ctx context.Context, p buildrepo.Prpa, units []string
 // the entries are kept as they are. The unit names are returned sorted.
 func (ix *Indexer) collectKept(ctx context.Context, cur []buildrepo.Entry, rebuilt []string) ([]solv.UnitBinary, []buildrepo.Entry, []string, error) {
 	done := make(map[string]bool, len(rebuilt))
-	for _, u := range rebuilt {
-		done[u] = true
+	for _, d := range rebuilt {
+		done[UnitOfDir(d)] = true
 	}
 	byDir := map[string][]buildrepo.Entry{}
 	units := map[string]bool{}
@@ -162,13 +163,27 @@ func findBinary(list []bininfo.BinInfo, e buildrepo.Entry) (bininfo.BinInfo, boo
 	return bininfo.BinInfo{}, false
 }
 
-// collectUnits reads the bininfo.json of each unit and returns the binaries
-// that belong into the build repository.
-func (ix *Indexer) collectUnits(ctx context.Context, p buildrepo.Prpa, units []string) ([]solv.UnitBinary, []buildrepo.Entry, error) {
+// UnitOfDir returns the unit that uploaded into the artifact directory dir.
+// The worker names the directory of a flavored unit "<pkg>:<flavor>:<flavor>"
+// (the flavor is appended to a package name that already carries it), while
+// the index calls the unit "<pkg>:<flavor>".
+func UnitOfDir(dir string) string {
+	parts := strings.Split(dir, ":")
+	if len(parts) == 3 && parts[1] == parts[2] {
+		return parts[0] + ":" + parts[1]
+	}
+	return dir
+}
+
+// collectUnits reads the bininfo.json of each artifact directory and returns
+// the binaries that belong into the build repository, attributed to the unit
+// the directory belongs to.
+func (ix *Indexer) collectUnits(ctx context.Context, p buildrepo.Prpa, dirs []string) ([]solv.UnitBinary, []buildrepo.Entry, error) {
 	var bins []solv.UnitBinary
 	var entries []buildrepo.Entry
-	for _, unit := range units {
-		prefix := buildrepo.ArtifactPrefix(p, unit)
+	for _, dir := range dirs {
+		unit := UnitOfDir(dir)
+		prefix := buildrepo.ArtifactPrefix(p, dir)
 		raw, err := ix.Blobs.GetObject(ctx, prefix+bininfo.FileName)
 		if err != nil {
 			return nil, nil, fmt.Errorf("reading %s%s: %w", prefix, bininfo.FileName, err)

@@ -143,3 +143,33 @@ func TestRebuildDryRunReportsChange(t *testing.T) {
 		t.Fatalf("dry run %+v, %v: a new unit must report changed", dry, err)
 	}
 }
+
+func TestRebuildMapsFlavorDirectoriesToUnits(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	// The worker uploads a flavored unit "a:f" into the directory "a:f:f".
+	if _, err := e.integrate("a:f", e.upload("a:f:f", rpm("a", "1"))); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := e.ix.Reader.Index(ctx, e.prpa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := indexer.UnitsFromKeys(e.prpa, e.blobs.Keys())
+	dry, err := e.ix.Rebuild(ctx, e.prpa, dirs, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dry.KeptUnits) != 0 || dry.Units != 1 || dry.Binaries != len(cur.Entries) {
+		t.Fatalf("dry run %+v: the flavor directory must map to the unit a:f, not be kept besides it", dry)
+	}
+	if _, err := e.ix.Rebuild(ctx, e.prpa, dirs, false); err != nil {
+		t.Fatal(err)
+	}
+	full, _ := e.ix.Reader.Index(ctx, e.prpa)
+	ie, _ := buildrepo.EncodeEntries(cur.Entries)
+	fe, _ := buildrepo.EncodeEntries(full.Entries)
+	if !slices.Equal(ie, fe) {
+		t.Errorf("entries changed: %v vs %v", cur.Entries, full.Entries)
+	}
+}
