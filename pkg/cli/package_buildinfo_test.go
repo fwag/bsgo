@@ -102,6 +102,14 @@ func TestPackageBuildinfo(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("excluded repo without job is not ambiguous", func(t *testing.T) {
+		seedUnit(t, store, "standard", "", "succeeded", "job-1")
+		seedUnit(t, store, "excl", "", "excluded", "")
+		out, err := run(t, store, "package", "buildinfo", "P:1/bash")
+		if err != nil || !strings.Contains(out, "job:           job-1") {
+			t.Fatalf("err = %v, out:\n%s", err, out)
+		}
+	})
 	t.Run("ambiguous unit needs repo", func(t *testing.T) {
 		seedUnit(t, store, "other", "", "succeeded", "job-2")
 		_, err := run(t, store, "package", "buildinfo", "P:1/bash")

@@ -25,6 +25,9 @@ func resolveUnitState(ctx context.Context, store storage.Store, ref packageRef, 
 			matches = append(matches, st)
 		}
 	}
+	if len(matches) > 1 {
+		matches = withJob(matches)
+	}
 	switch len(matches) {
 	case 0:
 		return nil, fmt.Errorf("no build state for %s/%s yet (matching the --repo and --arch filters)", ref.Project, ref.unit())
@@ -36,6 +39,22 @@ func resolveUnitState(ctx context.Context, store storage.Store, ref packageRef, 
 		cands = append(cands, st.Repo+"/"+st.Arch)
 	}
 	return nil, fmt.Errorf("%s/%s is built in several places (%s): select one with --repo and --arch", ref.Project, ref.unit(), strings.Join(cands, ", "))
+}
+
+// withJob keeps the rows that have a job, so that an architecture where the
+// unit is excluded (no job ever) does not make the choice ambiguous. When no
+// row has a job, all rows are kept and the caller reports the ambiguity.
+func withJob(rows []*storage.PackageBuildState) []*storage.PackageBuildState {
+	var out []*storage.PackageBuildState
+	for _, st := range rows {
+		if st.JobID != "" {
+			out = append(out, st)
+		}
+	}
+	if len(out) == 0 {
+		return rows
+	}
+	return out
 }
 
 // unitJobID returns the job of the unit's current or last build.
