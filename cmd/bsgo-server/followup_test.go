@@ -276,7 +276,7 @@ func TestJobSinkSSLCert(t *testing.T) {
 // message carries no sslcert and no followup.
 func TestJobSinkFeatureOffWireUnchanged(t *testing.T) {
 	s, _, _ := newTestSink(t)
-	job, err := jobFromSpec(testSpec("j1", 50), "bucket", time.Unix(0, 0))
+	job, err := jobFromSpec(testSpec("j1", 50), "bucket", time.Unix(0, 0), defaultVCPUs)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -56,6 +56,9 @@ type ServerConfig struct {
 	// DispatchReserveAfter is how long a job that fits a worker only when it is
 	// idle waits before that worker is held for it (0 disables).
 	DispatchReserveAfter time.Duration
+	// DefaultVCPUs is the vCPU request of jobs without explicit resources or
+	// constraints; it is the --jobs of their build.
+	DefaultVCPUs int
 	// Checker enables the scheduler loop (the OBS bs_sched equivalent).
 	Checker bool
 	// CheckerDebounce is how long a prpa must stay unchanged before it is checked.
@@ -129,6 +132,7 @@ func parseServerConfig() ServerConfig {
 	flag.DurationVar(&cfg.DoDRepomdTTL, "dod-repomd-ttl", getEnvDuration("DOD_REPOMD_TTL", dod.DefaultRepomdTTL), "Interval between repomd.xml re-checks of external (DoD) repositories")
 	flag.BoolVar(&cfg.Checker, "checker", getEnvBool("BSGO_CHECKER", true), "Run the scheduler checker loop (prpa passes, job creation, indexing)")
 	flag.DurationVar(&cfg.DispatchReserveAfter, "dispatch-reserve-after", getEnvDuration("BSGO_DISPATCH_RESERVE_AFTER", dispatcher.DefaultReserveAfter), "Wait after which a big job (more than half of a worker's vCPUs or memory) that fits a worker only when idle reserves it, so small jobs cannot starve it; 0 disables")
+	flag.IntVar(&cfg.DefaultVCPUs, "default-vcpus", getEnvInt("BSGO_DEFAULT_VCPUS", defaultVCPUs), "vCPUs requested by jobs whose package sets no resources.vcpus and no <processors>/<jobs> constraint; the worker passes the granted vCPUs to the build as --jobs (OBS: the jobs of the worker instance, typically 8 or more). Higher values shorten builds and avoid dependency graph races that only show at low -j, but a worker runs fewer jobs at once (throughput of many small packages drops) and jobs wait longer for a big enough worker; explicit vcpus and constraints are never lowered")
 	flag.DurationVar(&cfg.CheckerDebounce, "checker-debounce", getEnvDuration("BSGO_CHECKER_DEBOUNCE", 2*time.Second), "Quiet time of a prpa before its checker pass starts")
 	flag.IntVar(&cfg.CheckerWorkers, "checker-workers", 2, "Prpas checked concurrently by this instance")
 	flag.DurationVar(&cfg.CheckerResync, "checker-resync", getEnvDuration("BSGO_CHECKER_RESYNC", 10*time.Minute), "Interval at which every prpa is re-checked as a safety net; 0 disables")
@@ -149,6 +153,10 @@ func parseServerConfig() ServerConfig {
 	flag.DurationVar(&cfg.VrevDelay, "vrev-delay", getEnvDuration("BSGO_VREV_DELAY", vrev.DefaultDelay), "Pause of a resolver worker after each resolution, to be polite to the git host")
 	flag.Parse()
 
+	if cfg.DefaultVCPUs < 1 {
+		fmt.Fprintf(os.Stderr, "--default-vcpus must be at least 1, got %d\n", cfg.DefaultVCPUs)
+		os.Exit(2)
+	}
 	if subcmd != "" {
 		cfg.Role = subcmd
 	}

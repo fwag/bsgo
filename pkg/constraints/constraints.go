@@ -4,14 +4,16 @@
 // "Constraint:" lines of the project configuration, merged the way
 // bs_dispatch merges them.
 //
-// Not every field is enforced by the dispatcher: sandbox, memory, disk and
-// processors are, and physicalmemory raises the memory request like memory
-// does (workers run several jobs, OBS runs one per worker, so reserving the
-// RAM means requesting it). hostlabel, linux, jobs, memoryperjob and the cpu
-// flags are parsed and merged but ignored at dispatch time: the workers do
-// not report the matching facts, and jobs/memoryperjob need a one-job-per-
-// worker model (a job asking more jobs than the worker has vCPUs is not
-// rejected).
+// Not every field is enforced by the dispatcher: sandbox, memory, disk,
+// processors and jobs are, and physicalmemory raises the memory request like
+// memory does (workers run several jobs, OBS runs one per worker, so
+// reserving the RAM means requesting it). jobs raises the vCPU request: a
+// build runs with --jobs equal to its granted vCPUs, so "a worker with at
+// least N jobs" means "a worker that can grant N vCPUs"; a job no worker can
+// grant stays scheduled like any other job larger than every worker.
+// memoryperjob raises the memory request to memoryperjob times the granted
+// vCPUs. hostlabel, linux and the cpu flags are parsed and merged but ignored
+// at dispatch time: the workers do not report the matching facts.
 package constraints
 
 import (

@@ -123,6 +123,7 @@ func startChecker(ctx context.Context, cfg ServerConfig, nc *nats.Conn, js jetst
 	}
 	handler := &jobstatus.Handler{Store: store, Integrator: ix, Dirty: events}
 	sink := newJobSink(js, nc, disp, cfg.S3Bucket)
+	sink.defaultVCPUs = clampInt32(cfg.DefaultVCPUs)
 	if cfg.SignRPMs {
 		keys, err := sharedSigner(cfg, store)
 		if err != nil {

@@ -123,6 +123,8 @@ message JobConstraints {
   int64 memory_mb = 2;        // informational, already folded into resources.memory_mb
   int64 disk_mb = 3;          // informational, already folded into resources.disk_gb
   int32 processors = 4;       // informational, already folded into resources.vcpus
+  int32 jobs = 5;             // <jobs>, informational, already folded into resources.vcpus
+  int64 memoryperjob_mb = 6;  // informational, already folded into resources.memory_mb
 }
 
 message SandboxConstraint {
@@ -199,11 +201,22 @@ disk, ...) are replaced by the higher source.
 
 Enforced: `sandbox` (equal to the worker's `sandbox_type`; `secure` accepts
 `kvm`, `xen`, `zvm`; `exclude` negates), and `hardware:memory`,
-`hardware:disk`, `hardware:processors`, which raise the job's `resources`
-(never lower them) so the existing capacity matching and VM sizing apply.
-Parsed and merged but not enforced (the workers do not report the facts):
-`hostlabel`, `linux`, `hardware:jobs`, `memoryperjob`, `physicalmemory`, cpu
-`flag`. Malformed constraints put the unit in state `broken`.
+`hardware:disk`, `hardware:processors`, `hardware:jobs`, which raise the job's
+`resources` (never lower them) so the existing capacity matching and VM sizing
+apply. `physicalmemory` raises the memory request like `memory`. `hardware:jobs`
+N requests N vCPUs: the worker passes the granted vCPUs to the build as
+`--jobs` (nspawn and KVM alike), so OBS "worker with at least N jobs" is "worker
+that can grant N vCPUs"; a job larger than every worker stays queued with the
+usual capacity reason. `memoryperjob` requests memoryperjob times the granted
+vCPUs of memory (OBS: times the worker's jobs). Parsed and merged but not
+enforced (the workers do not report the facts): `hostlabel`, `linux`, cpu `flag`.
+
+Jobs without `resources.vcpus` and without `processors`/`jobs` constraints
+request `--default-vcpus` vCPUs (env `BSGO_DEFAULT_VCPUS`, default `2`), the
+equivalent of the jobs of an OBS worker instance and so the `--jobs` of their
+build. Raising it shortens builds and avoids dependency graph races that only
+show at low `-j`, at the price of fewer concurrent jobs per worker. Resources
+are not part of the build meta, so changing them never triggers rebuilds. Malformed constraints put the unit in state `broken`.
 
 A job whose `constraints.sandbox` is empty is unconstrained and may run on any
 worker, except workers that set `constrained_only` in their heartbeat. A job

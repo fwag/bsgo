@@ -31,6 +31,8 @@ type jobSink struct {
 	nc     *nats.Conn
 	disp   *dispatcher.Dispatcher
 	bucket string
+	// defaultVCPUs is the vCPU request of jobs whose package states none.
+	defaultVCPUs int32
 	// certs, when set (--sign-followup), supplies the project certificate
 	// that jobs of projects with a signing key carry in BuildInfo.SSLCert.
 	certs certSource
@@ -40,7 +42,7 @@ type jobSink struct {
 }
 
 func newJobSink(js streamPublisher, nc *nats.Conn, disp *dispatcher.Dispatcher, bucket string) *jobSink {
-	return &jobSink{js: js, nc: nc, disp: disp, bucket: bucket, attempts: map[string]int{}}
+	return &jobSink{js: js, nc: nc, disp: disp, bucket: bucket, defaultVCPUs: defaultVCPUs, attempts: map[string]int{}}
 }
 
 // Emit implements checker.JobSink. The dispatcher is the authority on whether
@@ -53,7 +55,7 @@ func (s *jobSink) Emit(ctx context.Context, spec *checker.JobSpec) error {
 		s.reprioritise(spec)
 		return nil
 	}
-	job, err := jobFromSpec(spec, s.bucket, time.Now())
+	job, err := jobFromSpec(spec, s.bucket, time.Now(), s.defaultVCPUs)
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,8 @@ import (
 	"github.com/openSUSE/bsgo/pkg/scheduler/checker"
 )
 
-// Resource defaults for packages that declare none.
+// Resource defaults for packages that declare none. defaultVCPUs is the
+// default of --default-vcpus.
 const (
 	defaultVCPUs    = 2
 	defaultMemoryMB = 4096
@@ -21,9 +22,10 @@ const (
 )
 
 // jobFromSpec maps the checker's JobSpec onto the wire job. The worker builds
-// hermetically from BuildInfo and ignores the legacy fields.
-func jobFromSpec(spec *checker.JobSpec, bucket string, now time.Time) (*v1.BuildJob, error) {
-	res, err := resourcesOf(spec.Resources)
+// hermetically from BuildInfo and ignores the legacy fields. vcpus is the
+// request of a job whose package states none (--default-vcpus).
+func jobFromSpec(spec *checker.JobSpec, bucket string, now time.Time, vcpus int32) (*v1.BuildJob, error) {
+	res, err := resourcesOf(spec.Resources, vcpus)
 	if err != nil {
 		return nil, fmt.Errorf("resources of %s: %w", spec.Package, err)
 	}
@@ -69,18 +71,23 @@ func jobFromSpec(spec *checker.JobSpec, bucket string, now time.Time) (*v1.Build
 // no constraint is dispatch relevant. MemoryMB is the larger of <memory> and
 // <physicalmemory>: in OBS a worker instance runs one job, so physicalmemory
 // reserves that much RAM, which here means the job's memory request must be at
-// least that (workers run several jobs). <jobs> and <memoryperjob> are not
-// mapped: a job asking more jobs than the worker has vCPUs is not enforced.
+// least that (workers run several jobs). Jobs (<jobs>) and MemoryPerJobMB
+// are carried to foldConstraints, which turns them into vCPU and memory
+// requests.
 func jobConstraints(c constraints.Constraints) *v1.JobConstraints {
 	jc := &v1.JobConstraints{
 		MemoryMB:   int64(math.Ceil(max(c.Hardware.MemoryMB, c.Hardware.PhysicalMemoryMB))),
 		DiskMB:     int64(math.Ceil(c.Hardware.DiskMB)),
 		Processors: clampInt32(c.Hardware.Processors),
+		Jobs:       clampInt32(c.Hardware.Jobs),
+
+		MemoryPerJobMB: int64(math.Ceil(c.Hardware.MemoryPerJobMB)),
 	}
 	for _, s := range c.Sandbox {
 		jc.Sandbox = append(jc.Sandbox, v1.SandboxConstraint{Value: s.Value, Exclude: s.Exclude})
 	}
-	if len(jc.Sandbox) == 0 && jc.MemoryMB == 0 && jc.DiskMB == 0 && jc.Processors == 0 {
+	if len(jc.Sandbox) == 0 && jc.MemoryMB == 0 && jc.DiskMB == 0 && jc.Processors == 0 &&
+		jc.Jobs == 0 && jc.MemoryPerJobMB == 0 {
 		return nil
 	}
 	return jc
@@ -101,13 +108,21 @@ func clampInt32(n int) int32 {
 // Precedence: the effective memory is the maximum of the explicit resources
 // (or the default when none is set), <memory> and <physicalmemory>; explicit
 // resources are never lowered by constraints.
+//
+// <jobs> is the OBS "worker instance has at least N jobs" constraint: a worker
+// instance there runs one build with --jobs equal to its jobs, here the build
+// gets as many jobs as granted vCPUs, so the constraint becomes a request of N
+// vCPUs and the dispatcher only picks workers that can grant them.
+// <memoryperjob> becomes a memory request of memoryperjob times the granted
+// vCPUs (OBS: times the jobs of the worker).
 func foldConstraints(res *v1.ResourceRequirements, jc *v1.JobConstraints) {
 	if jc == nil {
 		return
 	}
 	res.MemoryMB = max(res.MemoryMB, jc.MemoryMB)
 	res.DiskGB = max(res.DiskGB, (jc.DiskMB+1023)/1024)
-	res.VCPUs = max(res.VCPUs, jc.Processors)
+	res.VCPUs = max(res.VCPUs, jc.Processors, jc.Jobs)
+	res.MemoryMB = max(res.MemoryMB, jc.MemoryPerJobMB*int64(res.VCPUs))
 }
 
 func bdepOf(b checker.Bdep) (v1.Bdep, error) {
@@ -128,8 +143,9 @@ func bdepOf(b checker.Bdep) (v1.Bdep, error) {
 	}, nil
 }
 
-// resourcesOf converts the manifest's resource limits ("32Gi", "100Gi", "8h").
-func resourcesOf(l manifest.ResourceLimits) (v1.ResourceRequirements, error) {
+// resourcesOf converts the manifest's resource limits ("32Gi", "100Gi", "8h");
+// defaultVCPUs is the request when the manifest sets none.
+func resourcesOf(l manifest.ResourceLimits, defaultVCPUs int32) (v1.ResourceRequirements, error) {
 	r := v1.ResourceRequirements{VCPUs: defaultVCPUs, MemoryMB: defaultMemoryMB, DiskGB: defaultDiskGB}
 	if l.VCPUs > 0 {
 		r.VCPUs = int32(min(l.VCPUs, 1<<20))

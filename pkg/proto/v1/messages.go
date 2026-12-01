@@ -226,13 +226,17 @@ type SandboxConstraint struct {
 }
 
 // JobConstraints is the dispatch-relevant part of the merged build
-// constraints. MemoryMB, DiskMB and Processors are already folded into
-// Resources by the scheduler and are informational here.
+// constraints. MemoryMB, DiskMB, Processors, Jobs and MemoryPerJobMB are
+// already folded into Resources by the scheduler and are informational here.
 type JobConstraints struct {
 	Sandbox    []SandboxConstraint `json:"sandbox,omitempty"`
 	MemoryMB   int64               `json:"memory_mb,omitempty"`
 	DiskMB     int64               `json:"disk_mb,omitempty"`
 	Processors int32               `json:"processors,omitempty"`
+	// Jobs is <jobs>: the build needs at least that many vCPUs.
+	Jobs int32 `json:"jobs,omitempty"`
+	// MemoryPerJobMB is <memoryperjob>: memory per granted vCPU.
+	MemoryPerJobMB int64 `json:"memoryperjob_mb,omitempty"`
 }
 
 // secureSandboxes are the sandbox types the constraint "secure" accepts, like
