@@ -79,3 +79,57 @@ func TestCLIJobLogsJSON(t *testing.T) {
 		t.Errorf("expected log 'step 1', got %s", parsed["log"])
 	}
 }
+
+// A finished job: the server sends the stored log and closes the stream with
+// no terminal marker line. The command must print it and return.
+func TestCLIJobLogsFinishedJobReturns(t *testing.T) {
+	var gotQuery string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: one\n\ndata: two\n\ndata: three\n\n")
+	}))
+	defer ts.Close()
+
+	tests := []struct {
+		name      string
+		args      []string
+		wantOut   string
+		wantQuery string
+	}{
+		{name: "whole log", args: []string{"--server", ts.URL}, wantOut: "one\ntwo\nthree\n"},
+		{name: "follow asks the server to stream", args: []string{"--server", ts.URL, "-f"}, wantOut: "one\ntwo\nthree\n", wantQuery: "follow=1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := cli.NewRootCommand(storage.NewMemoryStore())
+			out := new(bytes.Buffer)
+			cmd.SetOut(out)
+			cmd.SetArgs(append([]string{"job", "logs", "job-done"}, tc.args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != tc.wantOut {
+				t.Errorf("out %q, want %q", out.String(), tc.wantOut)
+			}
+			if gotQuery != tc.wantQuery {
+				t.Errorf("query %q, want %q", gotQuery, tc.wantQuery)
+			}
+		})
+	}
+}
+
+func TestCLIJobLogsNotArchived(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "no stored log for job x: it is still running", http.StatusNotFound)
+	}))
+	defer ts.Close()
+	cmd := cli.NewRootCommand(storage.NewMemoryStore())
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{"job", "logs", "x", "--server", ts.URL})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "no stored log") {
+		t.Fatalf("err = %v", err)
+	}
+}
