@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/openSUSE/bsgo/pkg/scheduler/indexer"
 )
@@ -26,8 +28,67 @@ type Job struct {
 	Meta         string             `json:"meta,omitempty"`
 	SourceCommit string             `json:"source_commit,omitempty"`
 	Artifacts    []indexer.Artifact `json:"artifacts"`
+	// Mode selects what the stage signs: ModeRPM (the default, empty) signs
+	// RPMs and the provenance, ModeRSASign signs the *.cpio.rsasign archives
+	// of a pesign-obs-integration build and asks for a follow-up build.
+	Mode string `json:"mode,omitempty"`
+	// Followup is set in ModeRSASign: the recipe of the follow-up build and
+	// the step it is (1 for the first). The answer carries it back unchanged.
+	Followup *Followup `json:"followup,omitempty"`
 	// Error is set on an answer when signing failed for good.
 	Error string `json:"error,omitempty"`
+}
+
+// Signing modes.
+const (
+	ModeRPM      = ""
+	ModeRSASign  = "rsasign"
+	rsasignExt   = ".cpio.rsasign"
+	sigExt       = ".sig"
+	ProjectCert  = "_projectcert.crt"
+	MaxFollowups = 3 // bs_signer $max_followupsteps
+)
+
+// Followup names the follow-up build that integrates the signatures
+// (bs_signer: the job's followupfile and followupsteps).
+type Followup struct {
+	// File is the recipe of the follow-up build, for pesign-obs-integration
+	// pesign-repackage.spec.
+	File string `json:"file"`
+	// Step counts the follow-up builds of the job, from 1.
+	Step int `json:"step"`
+}
+
+// FollowupFile returns the recipe of the follow-up build for the results of a
+// build: when they contain an rsasign archive, the first .spec or .dsc file by
+// name (bs_signer signjob, "grep {/\.(spec|dsc)$/} @files"). bsgo only builds
+// .spec follow-ups, callers must check the extension.
+func FollowupFile(arts []indexer.Artifact) (string, bool) {
+	var names []string
+	rsasign := false
+	for _, a := range arts {
+		switch {
+		case strings.HasSuffix(a.Filename, ".rsasign"):
+			rsasign = true
+		case strings.HasSuffix(a.Filename, ".spec"), strings.HasSuffix(a.Filename, ".dsc"):
+			names = append(names, a.Filename)
+		}
+	}
+	if !rsasign || len(names) == 0 {
+		return "", false
+	}
+	sort.Strings(names)
+	return names[0], true
+}
+
+// HasRSASign reports whether the results contain an rsasign archive.
+func HasRSASign(arts []indexer.Artifact) bool {
+	for _, a := range arts {
+		if strings.HasSuffix(a.Filename, rsasignExt) {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrMalformed marks a message that can never be processed; it is dropped,
@@ -42,6 +103,15 @@ func Decode(data []byte) (Job, error) {
 	}
 	if j.JobID == "" || j.Project == "" || j.Package == "" || j.Target == "" || j.Architecture == "" {
 		return Job{}, fmt.Errorf("%w: job %q lacks identity", ErrMalformed, j.JobID)
+	}
+	switch j.Mode {
+	case ModeRPM:
+	case ModeRSASign:
+		if j.Followup == nil || j.Followup.File == "" || j.Followup.Step < 1 {
+			return Job{}, fmt.Errorf("%w: rsasign job %q lacks a follow-up file or step", ErrMalformed, j.JobID)
+		}
+	default:
+		return Job{}, fmt.Errorf("%w: job %q has unknown mode %q", ErrMalformed, j.JobID, j.Mode)
 	}
 	return j, nil
 }

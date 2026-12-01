@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -55,6 +56,11 @@ type Stage struct {
 	// Raw signs the SLSA provenance envelope; required for jobs that carry
 	// a _slsa_provenance.json.
 	Raw RawSigner
+	// Allow, Certs and Raw (above) enable rsasign mode (plan 07): which
+	// units may use it, and the project certificate. Without them rsasign
+	// jobs fail.
+	Allow *AllowList
+	Certs CertSource
 	// Publish sends the encoded answer (job-signed message).
 	Publish func(ctx context.Context, data []byte) error
 	// TempRoot is the parent of the per-job working directories.
@@ -135,13 +141,19 @@ func (s *Stage) Process(ctx context.Context, j Job) Job {
 			j.Artifacts, j.Error = arts, ""
 			return j
 		}
-		if ctx.Err() != nil || i == attempts-1 {
+		if ctx.Err() != nil || i == attempts-1 || isPermanent(err) {
 			break
 		}
 		s.sleep(ctx, backoff<<i)
 	}
 	j.Error = err.Error()
 	return j
+}
+
+// isPermanent reports failures that a retry cannot fix: the deny-list and the
+// allow-list refuse the same input every time.
+func isPermanent(err error) bool {
+	return errors.Is(err, ErrRefused) || errors.Is(err, errRSASignNotAllowed)
 }
 
 func (s *Stage) sleep(ctx context.Context, d time.Duration) {
@@ -182,6 +194,9 @@ func safeName(name string) error {
 // already verify against the project key (a previous attempt uploaded them)
 // are kept as they are, and signing is deterministic.
 func (s *Stage) Sign(ctx context.Context, j Job) ([]indexer.Artifact, error) {
+	if j.Mode == ModeRSASign {
+		return s.signRSASign(ctx, j)
+	}
 	if !HasRPMs(j.Artifacts) && !hasProvenance(j.Artifacts) {
 		return j.Artifacts, nil // nothing to sign, no key needed
 	}
@@ -370,10 +385,15 @@ func mergeArtifacts(old []indexer.Artifact, updated map[string]indexer.Artifact)
 		seen[a.Filename] = true
 		out = append(out, a)
 	}
-	for name, u := range updated {
+	var added []string
+	for name := range updated {
 		if !seen[name] {
-			out = append(out, u)
+			added = append(added, name)
 		}
+	}
+	sort.Strings(added) // deterministic answers
+	for _, name := range added {
+		out = append(out, updated[name])
 	}
 	return out
 }

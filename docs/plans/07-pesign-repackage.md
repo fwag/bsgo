@@ -158,6 +158,23 @@ follow-up RPM names are identical.
     kernel-*, *-kmp-*, grub2, shim, fwupd-efi; exact mechanism chosen by the
     implementer, documented, CLI-inspectable). Not allowed → behave as D7
     (integrate as built, Details "rsasign: not allowed for <pkg>").
+  - Implemented (P2/P3): `pkg/signing/rsasign.go` (`SignCPIO`, deny-list:
+    DSSE magic, OpenPGP v4/v5/v6 trailer with plausible length, non-regular
+    entries, hard links, unsafe names; v3 OpenPGP signatures have no marker
+    and cannot be denied, which is why the allow-list exists) and
+    `pkg/signing/allowlist.go` (`AllowList`). Mechanism of the allow-list:
+    server operator configuration, not project data, so that whoever edits a
+    project cannot grant itself signatures of the project key. Rules
+    `<project pattern>=<pkg glob>[,<pkg glob>...]` (path.Match syntax; package
+    globs match the source package and the full unit name), given by
+    `bsgo-server --rsasign-allow` (repeatable) / `BSGO_RSASIGN_ALLOW` (`;`
+    separated). A rule replaces the built-in rule of the same project pattern,
+    an empty rule (`SUSE:SLFO:1.2=`) disables the pattern; no rule = no rsasign
+    (zero value allows nothing). The same `*AllowList` is consulted twice: by
+    jobstatus when it decides between rsasign and D7 (P7), and by the signing
+    stage (defense in depth, permanent failure `rsasign: not allowed for ...`).
+    `AllowList.Entries()` returns the effective rules (`project`, `packages`,
+    `source` = default|config) as JSON-tagged structs for the CLI (P8).
 - D4 Phase-1 staging prefix: when phase-1 results contain *.rsasign, upload
   all results below `<unit-prefix>followup-<jobid>/`; the follow-up writes the
   final results to `<unit-prefix>`. GC removes the staging dir after grace
