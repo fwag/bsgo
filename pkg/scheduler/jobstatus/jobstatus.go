@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	v1 "github.com/openSUSE/bsgo/pkg/proto/v1"
@@ -68,6 +69,15 @@ type Signing interface {
 	Request(ctx context.Context, j signing.Job) error
 }
 
+// Followups starts the follow-up build of a job after its rsasign archives
+// were signed (plan 07).
+type Followups interface {
+	// Enqueue publishes the follow-up job described by the signing answer j
+	// (j.Followup is set, j.Artifacts list the staged files) and hands it to
+	// the dispatcher.
+	Enqueue(ctx context.Context, j signing.Job) error
+}
+
 // Handler processes status messages.
 type Handler struct {
 	Store      Store
@@ -76,8 +86,19 @@ type Handler struct {
 	// Signing is nil when no signing stage runs: successful jobs are then
 	// integrated directly.
 	Signing Signing
+	// Allow and Followups switch on follow-up builds (bsgo-server
+	// --sign-followup): results with rsasign archives of a unit Allow permits
+	// are signed and built again. Without both (and Signing) every result is
+	// integrated as it is built.
+	Allow     *signing.AllowList
+	Followups Followups
 
 	locks unitLocks
+}
+
+// followupsOn reports whether follow-up builds are enabled.
+func (h *Handler) followupsOn() bool {
+	return h.Allow != nil && h.Followups != nil && h.Signing != nil
 }
 
 // unitLocks serializes the handling of the messages of one build unit. The
@@ -151,13 +172,13 @@ func (h *Handler) Handle(ctx context.Context, data []byte) error {
 	if cur.JobID == m.JobID && regresses(m.Phase, cur.State) {
 		return nil // a late or reordered message of the same job
 	}
-	row := h.nextRow(ctx, &m, p, pkg, flavor)
+	row, fu := h.nextRow(ctx, &m, p, pkg, flavor)
 	if err := h.Store.UpsertBuildState(ctx, row); err != nil {
 		return fmt.Errorf("store build state of %s/%s: %w", p, m.Package, err)
 	}
 	switch row.State {
 	case storage.StateSigning:
-		return h.requestSigning(ctx, &m, p, pkg, flavor)
+		return h.requestSigning(ctx, &m, p, pkg, flavor, fu)
 	case storage.StateScheduled:
 		if m.Phase == "ABORTED" {
 			// The dispatch queue forgot the job: a pass sends it again.
@@ -203,8 +224,11 @@ func relevant(phase string) bool {
 	return false
 }
 
-func (h *Handler) nextRow(ctx context.Context, m *Message, p buildrepo.Prpa, pkg, flavor string) *storage.PackageBuildState {
+// nextRow returns the row a message makes. For a SUCCEEDED result that goes to
+// the signing stage in rsasign mode it also returns the follow-up to ask for.
+func (h *Handler) nextRow(ctx context.Context, m *Message, p buildrepo.Prpa, pkg, flavor string) (*storage.PackageBuildState, *signing.Followup) {
 	row := rowOf(p, pkg, flavor, m.JobID)
+	var fu *signing.Followup
 	switch m.Phase {
 	case "DISPATCHING":
 		// The dispatcher handed the job to a worker that has not started it.
@@ -218,7 +242,7 @@ func (h *Handler) nextRow(ctx context.Context, m *Message, p buildrepo.Prpa, pkg
 		row.State = storage.StateScheduled
 		row.Details = "requeued: " + m.Reason
 	case "SUCCEEDED":
-		h.succeeded(ctx, row, m, p)
+		fu = h.succeeded(ctx, row, m, p)
 	case v1.PhaseGenBuildReqs:
 		h.genBuildReqs(ctx, row, m, p, pkg, flavor)
 	case "ABORTED":
@@ -235,7 +259,7 @@ func (h *Handler) nextRow(ctx context.Context, m *Message, p buildrepo.Prpa, pkg
 		row.State = storage.StateFailed
 		row.Details = failureDetails(m)
 	}
-	return row
+	return row, fu
 }
 
 // genBuildReqs stores the build requires the recipe generated and leaves the
@@ -274,8 +298,58 @@ func rowOf(p buildrepo.Prpa, pkg, flavor, jobID string) *storage.PackageBuildSta
 }
 
 // succeeded integrates the binaries at once, or leaves the row in state
-// signing when the project signs its RPMs.
-func (h *Handler) succeeded(ctx context.Context, row *storage.PackageBuildState, m *Message, p buildrepo.Prpa) {
+// signing when the project signs its RPMs. A result with rsasign archives that
+// may be repackaged goes to signing in rsasign mode; the follow-up it asks for
+// is returned.
+func (h *Handler) succeeded(ctx context.Context, row *storage.PackageBuildState, m *Message, p buildrepo.Prpa) *signing.Followup {
+	note := ""
+	if h.followupsOn() && signing.HasRSASign(m.Artifacts) {
+		fu, why, fail := h.planFollowup(ctx, m, p)
+		switch {
+		case fail != "":
+			row.State, row.Details = storage.StateFailed, fail
+			return nil
+		case fu != nil:
+			row.State = storage.StateSigning
+			return fu
+		}
+		note = why
+	}
+	h.succeededAsBuilt(ctx, row, m, p)
+	if note != "" && row.State != storage.StateFailed {
+		row.Details = note // D7: integrated without the repackaging
+	}
+	return nil
+}
+
+// planFollowup decides what a result with rsasign archives comes to: the
+// follow-up to ask for, or the reason the unit is integrated as built (plan 07
+// D7), or a failure.
+func (h *Handler) planFollowup(ctx context.Context, m *Message, p buildrepo.Prpa) (fu *signing.Followup, why, fail string) {
+	if m.FollowupStep >= signing.MaxFollowups {
+		return nil, "", "maximum followup steps reached"
+	}
+	file, ok := signing.FollowupFile(m.Artifacts)
+	switch {
+	case !ok:
+		return nil, "rsasign: no follow-up recipe in the results of " + m.Package, ""
+	case !strings.HasSuffix(file, ".spec"):
+		return nil, "rsasign: follow-up recipe " + file + " is not a spec file", ""
+	case !h.Allow.Allowed(p.Project, m.Package):
+		return nil, "rsasign: not allowed for " + m.Package, ""
+	}
+	on, err := h.Signing.Enabled(ctx, p.Project)
+	if err != nil {
+		return nil, "", "signing failed: " + err.Error()
+	}
+	if !on {
+		return nil, "rsasign: " + p.Project + " has no signing key", ""
+	}
+	return &signing.Followup{File: file, Step: m.FollowupStep + 1}, "", ""
+}
+
+// succeededAsBuilt is the path of every result without a follow-up.
+func (h *Handler) succeededAsBuilt(ctx context.Context, row *storage.PackageBuildState, m *Message, p buildrepo.Prpa) {
 	if h.Signing != nil && signing.HasRPMs(m.Artifacts) {
 		on, err := h.Signing.Enabled(ctx, p.Project)
 		if err != nil {
@@ -304,10 +378,13 @@ func (h *Handler) integrate(ctx context.Context, row *storage.PackageBuildState,
 
 // requestSigning sends the built job to the signer. When that fails the job
 // cannot be signed and fails.
-func (h *Handler) requestSigning(ctx context.Context, m *Message, p buildrepo.Prpa, pkg, flavor string) error {
+func (h *Handler) requestSigning(ctx context.Context, m *Message, p buildrepo.Prpa, pkg, flavor string, fu *signing.Followup) error {
 	j := signing.Job{
 		JobID: m.JobID, Project: p.Project, Package: m.Package, Target: p.Repo, Architecture: p.Arch,
 		Meta: m.Meta, SourceCommit: m.SourceCommit, Artifacts: m.Artifacts,
+	}
+	if fu != nil {
+		j.Mode, j.Followup = signing.ModeRSASign, fu
 	}
 	err := h.Signing.Request(ctx, j)
 	if err == nil {
@@ -342,6 +419,9 @@ func (h *Handler) HandleSigned(ctx context.Context, data []byte) error {
 	}
 	if cur.JobID != j.JobID || (cur.State != storage.StateSigning && cur.State != storage.StateFinished) {
 		return nil
+	}
+	if j.Followup != nil && j.Error == "" {
+		return h.startFollowup(ctx, p, pkg, flavor, j)
 	}
 	row, err := h.finish(ctx, p, pkg, flavor, j)
 	if err != nil {
@@ -379,4 +459,48 @@ func failureDetails(m *Message) string {
 		return fmt.Sprintf("exit code %d", *m.ExitCode)
 	}
 	return ""
+}
+
+// startFollowup handles the answer of the signing stage in rsasign mode: the
+// unit goes back to scheduled and the same job is sent out again with the
+// follow-up recipe (OBS: the job is re-queued with followupfile set, no
+// finished event). The unit lock is held so that the dispatcher's and the
+// worker's first messages of the follow-up find the row already scheduled,
+// and the job is handed to the dispatcher before the row says scheduled, so
+// that a checker pass cannot emit the first phase again in between. The
+// answer is dropped when the unit moved on while the stage was signing.
+func (h *Handler) startFollowup(ctx context.Context, p buildrepo.Prpa, pkg, flavor string, j signing.Job) error {
+	defer h.locks.lock(p.Project + "/" + p.Repo + "/" + p.Arch + "/" + j.Package)()
+	cur, err := h.Store.GetBuildState(ctx, p.Project, p.Repo, p.Arch, pkg, flavor)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read build state of %s/%s: %w", p, j.Package, err)
+	}
+	if cur.JobID != j.JobID || cur.State != storage.StateSigning {
+		return nil // superseded, or already answered
+	}
+	row := rowOf(p, pkg, flavor, j.JobID)
+	fu := j.Followup
+	switch {
+	case !h.followupsOn():
+		row.State, row.Details = storage.StateFailed, "followup: not enabled on this server"
+	case fu.Step > signing.MaxFollowups:
+		row.State, row.Details = storage.StateFailed, "maximum followup steps reached"
+	default:
+		if err := h.Followups.Enqueue(ctx, j); err != nil {
+			row.State, row.Details = storage.StateFailed, "followup failed: "+err.Error()
+		} else {
+			row.State = storage.StateScheduled
+			row.Details = fmt.Sprintf("followup %d/%d: %s", fu.Step, signing.MaxFollowups, fu.File)
+		}
+	}
+	if err := h.Store.UpsertBuildState(ctx, row); err != nil {
+		return fmt.Errorf("store build state of %s/%s: %w", p, j.Package, err)
+	}
+	if row.State == storage.StateFailed {
+		return h.Dirty.JobFinished(ctx, p)
+	}
+	return nil
 }
