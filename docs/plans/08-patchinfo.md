@@ -1,7 +1,8 @@
 # Plan: OBS-faithful patchinfo builds and updateinfo publishing
 
 Status: test slice implemented for ONE patchinfo (incident 158, open-vm-tools),
-not deployed; the rest of the plan is still proposed (waiting on the human for
+deployed and verified on aisrv 2026-12-01 (succeeded, updateinfo in repodata,
+`zypper patches` / `zypper info -t patch 158` in a Tumbleweed container); the rest of the plan is still proposed (waiting on the human for
 §6). Decided for the slice: D1 (a), D3 (a) frozen binaries, D4 (b) inline in
 the checker, D5 (a) `issued` = build time, D9 yes, D10 no numbering. Done:
 `pkg/patchinfo` (Parse/Verify, `Check`, `Plan`/snapshot, `Update`/`Render`,
@@ -16,6 +17,20 @@ removed. Not done: `issue-trackers.yaml` and `--updateinfo-from-overwrite`
 (built-in SUSE defaults in `patchinfo.DefaultTrackers`, W0 oracle still
 needed), `embargo_date` file, `patchinfo render`, i586/`patchinfo.ga` handling
 (D6), bounded parallel builds, spec 02.
+
+Next steps (2026-12-02):
+1. Import 5-10 patchinfos of different kinds (security, recommended with
+   flavors, `<message>`, `reboot_needed`) with `bsgo patchinfo add`; verify the
+   merged `updateinfo.xml` and `zypper lp` with several patches.
+2. Test: rebuild when a `_patchinfo` changes, the blocked state, and a real
+   `zypper patch` install (container with an older package installed).
+3. src.rpm missing from the snapshot and pkglist (OBS includes it): check
+   whether bsgo keeps the unit's src.rpm and fix the snapshot.
+4. W0 reference data (user, kept outside the repo) to check tracker URLs (CVE
+   `.html` form), `from` and the rendered fields; then `issue-trackers.yaml`.
+5. D6 `patchinfo.ga` (`locked` state or `build.enabled` override).
+6. Before importing all 2066: importer scan (§5.3), bounded parallel builds /
+   work queue (D4 a), `embargo_date`, `patchinfo render`, spec 02.
 Audience: implementation agents (Sonnet) + human reviewer
 Depends on: plan 01 (checker, build repository, publisher), plan 03 (artifact
 GC), plan 05 (rebuild local).
