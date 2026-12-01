@@ -184,6 +184,11 @@ rules, grace period, flags, CLI.
   `bsgo admin gc` with `--prefix`, `--project`, `--grace`, `--keep-index-versions`,
   `--dry-run`, `--json`, `--yes`; scope `admin:gc` documented in the access
   control spec.
+- Follow-up staging (plan 07, D4): the first phase of a signed build is uploaded
+  to `<unit dir>/followup-<job id>/`. The planner treats such a directory as no
+  current build: after the grace period every file of it that no index
+  references is deleted (`isStagingDir`); files an index references (a unit
+  integrated as built) stay as any referenced object.
 - Finding: unit directories of flavors are doubled (`gcc13:cross-aarch64-gcc13:
   cross-aarch64-gcc13/`). The checker already passes `Package = "pkg:flavor"` in
   the job and the worker's `artifactPrefix` appends `:<flavor>` again. GC does

@@ -275,6 +275,9 @@ fingerprint, algorithm, expiry, inherited-from; export armored public key.
 Acceptance: table-driven CLI tests; ACL denies `create/extend` without the
 scoped token.
 
+Note (plan 07 P8): `bsgo project signkey sslcert <project>` exists (read-only,
+talks to bsgo-signd, spec 03 §3.6); `show|create|extend|export` are still open.
+
 ### S6. States in status and watch
 Files: `pkg/cli/project_status.go`, watch view model.
 Tasks: show `signing` (`S`) and `finished` (`f`) with OBS letters; counts.

@@ -131,7 +131,7 @@ $BSConfig::sign integrates as built (uncompressed) = bsgo today. No
 | Job states | jobstatus.go succeeded (l.275) → signing; HandleSigned (l.326) → finished; no re-queue. |
 | Original BuildJob | only in the JOBS_PENDING message (cmd/bsgo-server/jobsink.go), gone after ack. |
 | Raw signatures | signd RAWSIGN + signer.SignRaw = `sign -O -h sha256` output. |
-| pkg/signd/efi/authenticode.go | unused fake; delete. |
+| pkg/signd/efi/authenticode.go | unused fake; deleted in P8. |
 
 Artifact prefix artifacts/<p>/<r>/<a>/<unit>/ is per unit; phase-1 and
 follow-up RPM names are identical.
@@ -185,6 +185,40 @@ follow-up RPM names are identical.
   false; controls the cert in BuildInfo AND the follow-up path together.
 - D7 Project without key / signing disabled / not allowed: integrate phase-1
   as built + Details; no compression-only path.
+- Implementation decisions of P5-P8 (2026-12-01, not answered by the plan):
+  - D8 The worker keeps all of OTHER and `OTHER/*.rpm` only for jobs with
+    `BuildInfo.SSLCert` (set by the server only with `--sign-followup` and for
+    projects with a key), so flag off leaves worker results byte-identical. The
+    cert is written only for recipes with the marker; in the follow-up it is
+    written for every follow-up (bs_worker getsslcert), the signed copy among
+    the inputs wins.
+  - D9 Reserved result names (`bininfo.json`, `_slsa_provenance.json`,
+    `build.log`, `_statistics`, `_buildjob.json`, `_projectcert.crt`,
+    `_generated_buildreqs`) are never taken from OTHER: an untrusted build must
+    not overwrite the worker's own files (provenance forgery).
+  - D10 Follow-up inputs are computed by the server from the signed answer's
+    artifact list (all but `bininfo.json`, `_slsa_provenance.json`, `build.log`,
+    `_statistics`, `_buildjob.json`); the worker accepts only inputs below
+    `<unit prefix>followup-<job id>/`, plain file names, sha256 and size checked.
+  - D11 State handling: the unit lock is held while the follow-up is enqueued;
+    the dispatcher gets the job before the row says `scheduled`. A follow-up
+    that is aborted or lost returns to `scheduled` and the checker re-emits the
+    first phase (a full redo, same as a lost phase 1). A server restart while
+    signing loses the follow-up the same way (risk in §8).
+  - D12 Step counting: phase 1 has no step; a follow-up reports
+    `followup_step = N`; a result with rsasign at `followup_step >= 3` fails
+    "maximum followup steps reached". The follow-up worker does not collect
+    `*.cpio.rsasign`, so in practice the limit is a guard.
+  - D13 Allow-list introspection: no server endpoint (the list is operator
+    configuration and the HTTP gateway is unauthenticated);
+    `bsgo admin rsasign-allow` computes it with the same code from the process
+    environment (spec 03 §3.7). CLI `project signkey sslcert` talks to
+    bsgo-signd directly and never creates keys.
+  - D14 Follow-up log: not concatenated (hackweek minimum); the first-phase log
+    stays in the staging directory until GC.
+  - D15 `jobSink` gets the certificate (signer `Enabled` + `SSLCert`) instead of
+    `jobFromSpec`, which stays a pure function; a signd failure fails the
+    emission (the checker retries).
 
 ## 5. Target flow
 ```
@@ -244,8 +278,10 @@ jobstatus.succeeded: no rsasign -> signing (rpm) -> finished -> integrate -> suc
 - P8 CLI `bsgo project signkey sslcert <project> [--json]`, allow-list
   introspection, delete pkg/signd/efi, plan 02/03 notes.
 - P9 (optional) RAWSIGNMANY bulk signing.
-Status: P0-P4 done (cert format, CERT/SSLCert, internal/cpio, rsasign.go,
-rsasign stage mode with AllowList, wire types and docs/specs/02); P5-P8 open.
+Status: P0-P8 done (cert format, CERT/SSLCert, internal/cpio, rsasign.go,
+rsasign stage mode with AllowList, wire types and docs/specs/02, worker phase 1
+and follow-up, jobstatus and server wiring, CLI, staging GC); not yet run on
+aisrv (§7). P9 open.
 Hackweek minimum: P0.1-P0.3, P1-P8 (P6 without log concatenation). Defer P9,
 plain .rsasign, .dsc / *.followup.spec / mkosi follow-ups.
 

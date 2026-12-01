@@ -414,8 +414,8 @@ the real object key. The worker does not emit a publication request for
 BuildInfo jobs; the indexer integrates the binaries from this message.
 
 #### Follow-up builds (plan 07: rsasign / pesign repackaging)
-The wire types exist (`pkg/proto/v1`, `pkg/signing`); the worker and state
-handler behavior below is implemented in plan 07 P5-P7.
+Implemented by plan 07 (worker `pkg/worker/followup*.go`, state handler
+`pkg/scheduler/jobstatus`, server `cmd/bsgo-server/followup.go`).
 
 Recipes that use pesign-obs-integration (kernels, kernel module packages,
 bootloaders) build in two phases like OBS, because the signing key never
@@ -447,8 +447,25 @@ from the format above.
   contain an rsasign archive is another step; after step 3 the job fails with
   `maximum followup steps reached` (bs_signer `$max_followupsteps`).
 * Which units use the mechanism is decided by an allow-list in the server
-  configuration (`--rsasign-allow`, plan 07 D3); other units are integrated as
-  built.
+  configuration (`--rsasign-allow`, plan 07 D3); other units, projects without
+  a key and results without a `.spec` recipe are integrated as built, with the
+  reason in the unit's details (`rsasign: not allowed for <pkg>`).
+* The worker keeps all of OTHER (except the files it writes itself:
+  `bininfo.json`, `_slsa_provenance.json`, `build.log`, `_statistics`,
+  `_buildjob.json`, `_projectcert.crt`, `_generated_buildreqs`) and treats
+  `OTHER/*.rpm` as RPMs only for jobs that carry `buildinfo.sslcert`, i.e. only
+  with `--sign-followup`; without a certificate the results are those of
+  earlier versions. The follow-up inputs are the staged files of the signed
+  answer except those worker files; the certificate among them (the one the
+  signatures belong to) replaces the one of the job. Inputs must lie in the
+  staging directory of the job. A follow-up is not given the first-phase log:
+  its `build.log` is its own (plan 07, hackweek minimum).
+* While the follow-up runs the unit is `scheduled` (details `followup N/3:
+  <file>`), then `dispatching`/`building` as usual. The provenance of the
+  follow-up is the first-phase statement with the subjects of its results,
+  `internalParameters.followup` `{file, step}` and the inputs as resolved
+  dependencies. Staging directories (`followup-<job id>/`) are removed by
+  artifact GC after the grace period unless an index references their files.
 
 #### Signing stage (plan 02, S3): `bsgo.signing.finished` and `bsgo.signing.signed`
 With signing on (`--sign-rpms`, default true) a `SUCCEEDED` status of a job that

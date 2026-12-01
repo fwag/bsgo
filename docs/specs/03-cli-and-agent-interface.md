@@ -36,12 +36,15 @@ bsgo
 │   ├── apply <dir>                     Upsert project.yaml and all package manifests of a directory
 │   ├── dependency list <project>       List the dependencies of a target with their archs
 │   ├── dependency set <project>        Restrict a dependency to some architectures
-│   └── dependency remove <project>     Remove a named dependency (e.g. the Bootstrap Dependency)
+│   ├── dependency remove <project>     Remove a named dependency (e.g. the Bootstrap Dependency)
+│   └── signkey sslcert <project>       Print the project certificate (_projectcert.crt) of the signing key
 ├── package
 │   ├── list <project>                  List packages within a project
 │   ├── show <project/package>          Inspect manifest, git source, and shard path
 │   ├── trigger <project/package>       Force a rebuild (--commit <sha>, --priority high|med|low)
 │   └── set-resources <project/package> Update worker VM limits (API-assisted Git commit)
+├── admin
+│   └── rsasign-allow [<project> <package>]  Show the rsasign allow-list, or check one unit
 ├── build
 │   ├── status <job-id>                 Inspect job state, worker assignment, and timings
 │   ├── logs <job-id> [-f]              Stream live logs via Core NATS or fetch from S3
@@ -194,6 +197,23 @@ bsgo project dependency list <project> --target <target> [--json]
 Only the package pool and the dirty-marking of dependents are restricted; the project configuration of the dependency is still layered for every architecture. Under `rebuild: local` units that already succeeded are kept; under `transitive`/`direct` units built against binaries of a dependency that leaves their pool are rebuilt. The running server picks the change up at its next project resync or restart.
 
 `set --json` prints `{"project","target","name","archs","previous_archs","changed","dry_run"}`; an empty `archs` array means every architecture and arrays are never null. `list --json` prints `{"project","target","architectures","dependencies":[{"key","kind","url","project","target","type","archs"}]}`.
+
+### 3.6 Project Certificate (`bsgo project signkey sslcert`)
+
+```bash
+bsgo project signkey sslcert <project> [--flavor default] [--json | --quiet]
+```
+
+Prints the fingerprint of the key that signs `<project>` (key inheritance along the namespace, as for RPM signing) and the PEM X.509 certificate derived from it by `bsgo-signd` (`CERT`, spec 05): the `_projectcert.crt` that builds with `# needssslcertforbuild` receive (plan 07). Read-only: it never creates a key, a project without a key is an error on stderr and exit status 1. The command talks to bsgo-signd directly (`SIGND_ADDR`, default `127.0.0.1:5167`; mTLS with `SIGND_TLS_CERT`, `SIGND_TLS_KEY`, `SIGND_SERVER_CA`). `--json` prints one object `{"project","flavor","fingerprint","certificate"}`; `--quiet` prints the PEM only.
+
+### 3.7 rsasign Allow-list (`bsgo admin rsasign-allow`)
+
+```bash
+bsgo admin rsasign-allow [--rsasign-allow <project pattern>=<pkg glob>[,<pkg glob>...]]... [--json]
+bsgo admin rsasign-allow <project> <package> [--json]
+```
+
+The allow-list of units whose builds may obtain rsasign signatures (plan 07, D3) is operator configuration of `bsgo-server` (`--rsasign-allow`, `BSGO_RSASIGN_ALLOW`), not project data and not stored anywhere, so there is no server endpoint to query. The command computes the list with the same code from the built-in rules, `BSGO_RSASIGN_ALLOW` of its own process and its own `--rsasign-allow` flags: run it with the environment of the server to see what the server enforces. `--json` prints `{"entries":[{"project","packages","source"}]}` (`source` is `default` or `config`, `[]` when nothing is allowed); with a project and a package it prints `{"project","package","allowed"}`.
 
 ---
 
