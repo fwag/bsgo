@@ -99,12 +99,22 @@ func startSigner(ctx context.Context, cfg ServerConfig, js jetstream.JetStream, 
 			Addr: cfg.SigndAddr, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ServerCA: cfg.ServerCA,
 		}},
 	}
+	if cfg.SignFollowup {
+		allow, err := rsasignAllowList(cfg.RSASignAllow)
+		if err != nil {
+			fatalf("SIGNER", "%v", err)
+		}
+		stage.Allow, stage.Certs = allow, keys
+	}
 	queue := newSigningQueue(cfg, js)
 	stage.Publish = queue.PublishAnswer
 	if err := queue.StartSigner(ctx, stage); err != nil {
 		fatalf("SIGNER", "%v", err)
 	}
 	logf("SIGNER", "signing RPMs with %s through bsgo-signd at %s", helper, cfg.SigndAddr)
+	if cfg.SignFollowup {
+		logf("SIGNER", "rsasign enabled for follow-up builds")
+	}
 }
 
 func fatalf(component, format string, args ...any) {

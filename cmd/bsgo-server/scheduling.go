@@ -122,6 +122,7 @@ func startChecker(ctx context.Context, cfg ServerConfig, nc *nats.Conn, js jetst
 		Notify: natsNotifier{nc: nc}, Exports: indexer.ManifestExports{Projects: store},
 	}
 	handler := &jobstatus.Handler{Store: store, Integrator: ix, Dirty: events}
+	sink := newJobSink(js, nc, disp, cfg.S3Bucket)
 	if cfg.SignRPMs {
 		keys, err := sharedSigner(cfg, store)
 		if err != nil {
@@ -129,9 +130,15 @@ func startChecker(ctx context.Context, cfg ServerConfig, nc *nats.Conn, js jetst
 		}
 		queue := newSigningQueue(cfg, js)
 		handler.Signing = signingPolicy{queue: queue, keys: keys}
+		if cfg.SignFollowup {
+			enableFollowups(cfg, js, disp, blobs, handler, sink, keys)
+		}
 		if err := queue.StartResults(ctx, handler.HandleSigned); err != nil {
 			fatalf("STATE", "%v", err)
 		}
+	}
+	if cfg.SignFollowup && !cfg.SignRPMs {
+		logf("SCHEDULER", "WARNING: --sign-followup needs --sign-rpms; follow-up builds stay off")
 	}
 	subscribeJobFinished(ctx, nc, handler)
 	subscribeRepoChanged(ctx, nc, events)
@@ -140,7 +147,7 @@ func startChecker(ctx context.Context, cfg ServerConfig, nc *nats.Conn, js jetst
 	chk := checker.New(checker.Deps{
 		Store: store, Recipes: &fetch.Fetcher{Cache: recipeCache}, Indexes: reader,
 		DoD:  dod.NewRepoCache(nil, blobs, store, dod.RepoCacheConfig{TTL: cfg.DoDRepomdTTL}),
-		Sink: newJobSink(js, nc, disp, cfg.S3Bucket),
+		Sink: sink,
 		Logf: func(format string, args ...any) { logf("CHECKER", format, args...) },
 	})
 	runner := &coord.Runner{
@@ -157,6 +164,20 @@ func startChecker(ctx context.Context, cfg ServerConfig, nc *nats.Conn, js jetst
 		chk.Close()
 	}()
 	go resync(ctx, events, cfg.CheckerResync)
+}
+
+// enableFollowups switches on follow-up builds (plan 07): jobs carry the
+// project certificate, results with rsasign archives of allowed units are
+// signed and built again.
+func enableFollowups(cfg ServerConfig, js jetstream.JetStream, disp *dispatcher.Dispatcher, blobs objectReader, handler *jobstatus.Handler, sink *jobSink, keys certSource) {
+	allow, err := rsasignAllowList(cfg.RSASignAllow)
+	if err != nil {
+		fatalf("SIGNER", "%v", err)
+	}
+	handler.Allow = allow
+	handler.Followups = &followupQueue{js: js, disp: disp, objects: blobs}
+	sink.certs = keys
+	logf("SCHEDULER", "follow-up builds enabled (rsasign allow-list: %d rules)", len(allow.Entries()))
 }
 
 func runPass(ctx context.Context, chk *checker.Checker, prpa string) (time.Duration, error) {

@@ -71,6 +71,12 @@ type ServerConfig struct {
 	// SignRPMs sends built RPMs through the signing stage before they enter
 	// the build repository.
 	SignRPMs bool
+	// SignFollowup enables follow-up builds of pesign-obs-integration
+	// recipes (plan 07): the project certificate in the job and the whole
+	// rsasign signing and follow-up path. Off: nothing changes.
+	SignFollowup bool
+	// RSASignAllow are the rules --rsasign-allow, "<project pattern>=<package glob>,...".
+	RSASignAllow []string
 	// SignAckWait is how long a signing request may run without a heartbeat
 	// before another signer replica gets it.
 	SignAckWait time.Duration
@@ -129,6 +135,8 @@ func parseServerConfig() ServerConfig {
 	flag.DurationVar(&cfg.PublisherDebounce, "publisher-debounce", getEnvDuration("BSGO_PUBLISHER_DEBOUNCE", 10*time.Second), "Quiet time of a prpa before it is published")
 	flag.DurationVar(&cfg.PublisherGC, "publisher-gc", getEnvDuration("BSGO_PUBLISHER_GC", time.Hour), "Age after which superseded repodata files are deleted; 0 disables")
 	flag.BoolVar(&cfg.SignRPMs, "sign-rpms", getEnvBool("BSGO_SIGN_RPMS", true), "Sign built RPMs with the project key before they enter the build repository")
+	flag.BoolVar(&cfg.SignFollowup, "sign-followup", getEnvBool("BSGO_SIGN_FOLLOWUP", false), "Build recipes that use pesign-obs-integration (kernels, kernel modules, bootloaders) in two phases like OBS: give the build the project certificate (_projectcert.crt), sign the *.cpio.rsasign archives it leaves and run a follow-up build that repackages the RPMs with the signatures; needs --sign-rpms; off by default")
+	flag.Var((*stringList)(&cfg.RSASignAllow), "rsasign-allow", "Source packages whose builds may obtain signatures of the project key through rsasign, \"<project pattern>=<package glob>[,<package glob>...]\", repeatable (env BSGO_RSASIGN_ALLOW, rules separated by \";\"); a rule replaces the built-in rule of the same project pattern, an empty rule disables it; built-in: SUSE:SLFO:1.2=kernel-*,*-kmp-*,grub2,shim,fwupd-efi")
 	flag.DurationVar(&cfg.SignAckWait, "sign-ack-wait", getEnvDuration("BSGO_SIGN_ACK_WAIT", signing.DefaultAckWait), "Time a signing request may run without heartbeat before it is redelivered")
 	flag.IntVar(&cfg.SignMaxDeliver, "sign-max-deliver", signing.DefaultMaxDeliver, "Deliveries of a signing request before the job fails")
 	flag.StringVar(&cfg.SignHelper, "sign-helper", getEnv("BSGO_SIGN_HELPER", ""), "Path of bsgo-sign-helper (default: next to this binary, then $PATH)")

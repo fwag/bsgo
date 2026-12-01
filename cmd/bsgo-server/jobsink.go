@@ -13,6 +13,7 @@ import (
 	v1 "github.com/openSUSE/bsgo/pkg/proto/v1"
 	natsqueue "github.com/openSUSE/bsgo/pkg/queue/nats"
 	"github.com/openSUSE/bsgo/pkg/scheduler/checker"
+	"github.com/openSUSE/bsgo/pkg/signer"
 )
 
 // maxRemembered bounds the job IDs the sink counts publish attempts for.
@@ -30,6 +31,9 @@ type jobSink struct {
 	nc     *nats.Conn
 	disp   *dispatcher.Dispatcher
 	bucket string
+	// certs, when set (--sign-followup), supplies the project certificate
+	// that jobs of projects with a signing key carry in BuildInfo.SSLCert.
+	certs certSource
 
 	mu       sync.Mutex
 	attempts map[string]int // job ID -> times the job was emitted by this process
@@ -53,6 +57,9 @@ func (s *jobSink) Emit(ctx context.Context, spec *checker.JobSpec) error {
 	if err != nil {
 		return err
 	}
+	if err := s.addSSLCert(ctx, job); err != nil {
+		return err
+	}
 	data, err := json.Marshal(job)
 	if err != nil {
 		return fmt.Errorf("marshal job %s: %w", job.JobID, err)
@@ -64,6 +71,34 @@ func (s *jobSink) Emit(ctx context.Context, spec *checker.JobSpec) error {
 	s.disp.EnqueueJob(job)
 	logf("DISPATCHER", "enqueued job %s (%s/%s %s, priority %d, %s)",
 		job.JobID, job.Project, job.Package, job.Target+"/"+job.Architecture, job.Priority, spec.Explain)
+	return nil
+}
+
+// certSource provides the project certificate; *signer.Signer satisfies it.
+type certSource interface {
+	Enabled(ctx context.Context, project, flavor string) (bool, error)
+	SSLCert(ctx context.Context, project, flavor string) (certPEM []byte, fingerprint string, err error)
+}
+
+// addSSLCert gives the job the certificate of its project's signing key, when
+// follow-up builds are on and the project has a key (plan 07, D6). The worker
+// only writes it into the sources of recipes that ask for it.
+func (s *jobSink) addSSLCert(ctx context.Context, job *v1.BuildJob) error {
+	if s.certs == nil {
+		return nil
+	}
+	on, err := s.certs.Enabled(ctx, job.Project, signer.DefaultFlavor)
+	if err != nil {
+		return fmt.Errorf("signing policy of %s: %w", job.Project, err)
+	}
+	if !on {
+		return nil
+	}
+	pem, _, err := s.certs.SSLCert(ctx, job.Project, signer.DefaultFlavor)
+	if err != nil {
+		return fmt.Errorf("certificate of %s: %w", job.Project, err)
+	}
+	job.BuildInfo.SSLCert = string(pem)
 	return nil
 }
 
