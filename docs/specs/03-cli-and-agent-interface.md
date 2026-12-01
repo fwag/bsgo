@@ -41,13 +41,15 @@ bsgo
 ├── package
 │   ├── list <project>                  List packages within a project
 │   ├── show <project/package>          Inspect manifest, git source, and shard path
+│   ├── buildlog <project/package>      Build log of the current or last job (osc buildlog)
+│   ├── buildinfo <project/package>     What the last job was built with (osc buildinfo)
 │   ├── trigger <project/package>       Force a rebuild (--commit <sha>, --priority high|med|low)
 │   └── set-resources <project/package> Update worker VM limits (API-assisted Git commit)
 ├── admin
 │   └── rsasign-allow [<project> <package>]  Show the rsasign allow-list, or check one unit
 ├── build
 │   ├── status <job-id>                 Inspect job state, worker assignment, and timings
-│   ├── logs <job-id> [-f]              Stream live logs via Core NATS or fetch from S3
+│   ├── logs <job-id> [-f]              Stored log of a finished job, or live with -f
 │   └── cancel <job-id>                 Dispatch abort signal to cancel active build
 └── watch <project>                     Live build-state TUI (--once, --history, --json)
 ```
@@ -214,6 +216,20 @@ bsgo admin rsasign-allow <project> <package> [--json]
 ```
 
 The allow-list of units whose builds may obtain rsasign signatures (plan 07, D3) is operator configuration of `bsgo-server` (`--rsasign-allow`, `BSGO_RSASIGN_ALLOW`), not project data and not stored anywhere, so there is no server endpoint to query. The command computes the list with the same code from the built-in rules, `BSGO_RSASIGN_ALLOW` of its own process and its own `--rsasign-allow` flags: run it with the environment of the server to see what the server enforces. `--json` prints `{"entries":[{"project","packages","source"}]}` (`source` is `default` or `config`, `[]` when nothing is allowed); with a project and a package it prints `{"project","package","allowed"}`.
+
+### 3.8 Build Log and Build Info (`bsgo package buildlog` / `buildinfo`, `bsgo job logs`)
+
+```bash
+bsgo job logs <job-id> [--follow] [--server <url>] [--json]
+bsgo package buildlog <project>/<package>[:<flavor>] [--repo <repo>] [--arch <arch>] [--job <id>] [--last-lines N] [--follow] [--server <url>] [--json]
+bsgo package buildinfo <project>/<package>[:<flavor>] [--repo <repo>] [--arch <arch>] [--job <id>] [--json]
+```
+
+At the end of every job, failed ones included, the worker uploads `build.log` and the `BuildJob` it ran (`_buildjob.json`) to `jobs/<job-id>/` in the artifact bucket. The log endpoint of `bsgo-server` (`GET /api/v1/jobs/<id>/logs`, server-sent events) replays the archived log and ends the response: an archived log means the job is finished. Without an archived log it answers `404` unless `?follow=1` is given, which streams the live NATS subject `bsgo.logs.<id>` until the client leaves. `job logs` therefore prints a finished job at once and exits; `-f` is for running jobs. With `--json` every line is `{"job_id","log"}` on stdout.
+
+`package buildlog` is `osc buildlog <project> <package> <repository> <arch>`: it takes the `job_id` of the unit from `package_build_state` (for `--repo` and `--arch`, which may be omitted when the unit is built in one place; several candidates are an error listing them), or `--job`. A unit whose state is `dispatching`, `building` or `signing` is followed live. `--last-lines N` (`osc buildlog -l N`) prints the tail of a stored log and cannot be combined with `--follow`.
+
+`package buildinfo` is `osc buildinfo` for the job that ran: job id, git URL, commit, recipe, versrel, release, meta, SHA-256 of the build config, resources and the ordered `bdeps` (`nevra`, `origin` as `repo:<s3 key>` or `url:<bootstrap URL>`, `sha256`, and the flags preinstall, vminstall, runscripts, noinstall, installonly). It reads `jobs/<job-id>/_buildjob.json` from the object store (`S3_ENDPOINT`, `S3_BUCKET`). A job from before the worker stored the record has none; the command says so and suggests a rebuild (`package trigger`). `--json` is one deterministic document without ANSI escapes: `{"project","package","flavor","repo","arch","job_id","state","git_url","branch","source_commit","recipe","versrel","release","meta","config_sha256","disturl","archpath","build_type","build_engine","followup","created_at","resources","bdeps":[...]}`.
 
 ---
 
