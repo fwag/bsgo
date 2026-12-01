@@ -212,3 +212,34 @@ func TestPostgresBuildCountersNeverGoBelowALegacyCI(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresSwapBuildRepoIndex(t *testing.T) {
+	store, prj := newCheckerStore(t)
+	ctx := context.Background()
+	ptr := func(hash string) *storage.BuildRepoIndex {
+		return &storage.BuildRepoIndex{Project: prj, Repo: "std", Arch: "x86_64", ContentHash: hash, SolvKey: "s/" + hash, EntriesKey: "e/" + hash}
+	}
+	steps := []struct {
+		name     string
+		hash     string
+		prev     string
+		want     bool
+		wantHash string
+	}{
+		{"first write needs an absent row", "h1", "", true, "h1"},
+		{"absent-row write loses against an existing row", "h2", "", false, "h1"},
+		{"stale previous hash is refused", "h2", "old", false, "h1"},
+		{"matching previous hash wins", "h2", "h1", true, "h2"},
+		{"the loser of a race cannot replay", "h3", "h1", false, "h2"},
+	}
+	for _, tc := range steps {
+		got, err := store.SwapBuildRepoIndex(ctx, ptr(tc.hash), tc.prev)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s: swapped=%v err=%v, want %v", tc.name, got, err, tc.want)
+		}
+		cur, err := store.GetBuildRepoIndex(ctx, prj, "std", "x86_64")
+		if err != nil || cur.ContentHash != tc.wantHash || cur.SolvKey != "s/"+tc.wantHash {
+			t.Errorf("%s: pointer %+v %v, want hash %s", tc.name, cur, err, tc.wantHash)
+		}
+	}
+}

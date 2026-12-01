@@ -285,6 +285,11 @@ type Store interface {
 
 	// SaveBuildRepoIndex points a (project, repo, arch) at its current index.
 	SaveBuildRepoIndex(ctx context.Context, idx *BuildRepoIndex) error
+	// SwapBuildRepoIndex is the fenced SaveBuildRepoIndex: it writes idx only
+	// when the current content hash equals prevHash (empty prevHash: no
+	// pointer exists yet) and reports whether it did. A false result means
+	// another writer moved the pointer first.
+	SwapBuildRepoIndex(ctx context.Context, idx *BuildRepoIndex, prevHash string) (bool, error)
 	// GetBuildRepoIndex returns ErrNotFound when nothing was indexed yet.
 	GetBuildRepoIndex(ctx context.Context, project, repo, arch string) (*BuildRepoIndex, error)
 	// ListBuildRepoIndexes returns every index pointer, ordered by project,

@@ -168,6 +168,24 @@ func (s *MemoryStore) SaveBuildRepoIndex(_ context.Context, idx *BuildRepoIndex)
 	return nil
 }
 
+// SwapBuildRepoIndex implements Store.
+func (s *MemoryStore) SwapBuildRepoIndex(_ context.Context, idx *BuildRepoIndex, prevHash string) (bool, error) {
+	if err := ValidateBuildRepoIndex(idx); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := buildRepoIndexKey(idx.Project, idx.Repo, idx.Arch)
+	cur, ok := s.indexes[key]
+	if (ok && cur.ContentHash != prevHash) || (!ok && prevHash != "") {
+		return false, nil
+	}
+	cp := *idx
+	cp.UpdatedAt = time.Now()
+	s.indexes[key] = &cp
+	return true, nil
+}
+
 // GetBuildRepoIndex implements Store.
 func (s *MemoryStore) GetBuildRepoIndex(_ context.Context, project, repo, arch string) (*BuildRepoIndex, error) {
 	s.mu.RLock()

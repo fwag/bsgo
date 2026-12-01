@@ -174,6 +174,31 @@ func (s *PostgresStore) SaveBuildRepoIndex(ctx context.Context, idx *storage.Bui
 	return nil
 }
 
+// SwapBuildRepoIndex moves the index pointer of one prpa only when its
+// content hash is still prevHash (empty: the row must not exist).
+func (s *PostgresStore) SwapBuildRepoIndex(ctx context.Context, idx *storage.BuildRepoIndex, prevHash string) (bool, error) {
+	if err := storage.ValidateBuildRepoIndex(idx); err != nil {
+		return false, err
+	}
+	query := `
+		UPDATE build_repo_index
+		SET content_hash = $4, solv_key = $5, entries_key = $6, updated_at = NOW()
+		WHERE project = $1 AND repo = $2 AND arch = $3 AND content_hash = $7`
+	args := []any{idx.Project, idx.Repo, idx.Arch, idx.ContentHash, idx.SolvKey, idx.EntriesKey, prevHash}
+	if prevHash == "" {
+		query = `
+			INSERT INTO build_repo_index (project, repo, arch, content_hash, solv_key, entries_key, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, NOW())
+			ON CONFLICT (project, repo, arch) DO NOTHING`
+		args = args[:6]
+	}
+	tag, err := s.pool.Exec(ctx, query, args...)
+	if err != nil {
+		return false, fmt.Errorf("failed to swap build repo index: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // ListBuildRepoIndexes returns every index pointer ordered by project, repo and arch.
 func (s *PostgresStore) ListBuildRepoIndexes(ctx context.Context) ([]*storage.BuildRepoIndex, error) {
 	rows, err := s.pool.Query(ctx, `

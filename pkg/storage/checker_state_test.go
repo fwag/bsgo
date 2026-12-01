@@ -208,3 +208,37 @@ func TestBuildRepoIndexPointer(t *testing.T) {
 		t.Error("an incomplete pointer must be rejected")
 	}
 }
+
+func TestSwapBuildRepoIndex(t *testing.T) {
+	ctx := context.Background()
+	s := storage.NewMemoryStore()
+	ptr := func(hash string) *storage.BuildRepoIndex {
+		return &storage.BuildRepoIndex{Project: "p", Repo: "r", Arch: "a", ContentHash: hash, SolvKey: "s/" + hash, EntriesKey: "e/" + hash}
+	}
+	steps := []struct {
+		name     string
+		hash     string
+		prev     string
+		want     bool
+		wantHash string
+	}{
+		{"first write needs an absent row", "h1", "", true, "h1"},
+		{"absent-row write loses against an existing row", "h2", "", false, "h1"},
+		{"stale previous hash is refused", "h2", "old", false, "h1"},
+		{"matching previous hash wins", "h2", "h1", true, "h2"},
+		{"the loser of a race cannot replay", "h3", "h1", false, "h2"},
+	}
+	for _, tc := range steps {
+		got, err := s.SwapBuildRepoIndex(ctx, ptr(tc.hash), tc.prev)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s: swapped=%v err=%v, want %v", tc.name, got, err, tc.want)
+		}
+		cur, err := s.GetBuildRepoIndex(ctx, "p", "r", "a")
+		if err != nil || cur.ContentHash != tc.wantHash || cur.SolvKey != "s/"+tc.wantHash {
+			t.Errorf("%s: pointer %+v %v, want hash %s", tc.name, cur, err, tc.wantHash)
+		}
+	}
+	if _, err := s.SwapBuildRepoIndex(ctx, &storage.BuildRepoIndex{Project: "p"}, ""); err == nil {
+		t.Error("an incomplete pointer must be rejected")
+	}
+}
