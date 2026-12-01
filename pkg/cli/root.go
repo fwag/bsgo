@@ -11,6 +11,7 @@ type RootOption func(*rootConfig)
 type rootConfig struct {
 	buildRepo BuildRepoOpener
 	gc        GCOpener
+	signer    SignerOpener
 }
 
 // WithBuildRepoOpener replaces the environment-driven S3/NATS connection of
@@ -25,8 +26,14 @@ func WithGCOpener(o GCOpener) RootOption {
 	return func(c *rootConfig) { c.gc = o }
 }
 
+// WithSignerOpener replaces the environment-driven connection to bsgo-signd of
+// "project signkey" (used by tests).
+func WithSignerOpener(o SignerOpener) RootOption {
+	return func(c *rootConfig) { c.signer = o }
+}
+
 func NewRootCommand(store storage.Store, options ...RootOption) *cobra.Command {
-	cfg := rootConfig{buildRepo: openBuildRepoFromEnv, gc: openGCFromEnv}
+	cfg := rootConfig{buildRepo: openBuildRepoFromEnv, gc: openGCFromEnv, signer: openSignerFromEnv}
 	for _, o := range options {
 		o(&cfg)
 	}
@@ -42,7 +49,7 @@ func NewRootCommand(store storage.Store, options ...RootOption) *cobra.Command {
 	rootCmd.PersistentFlags().BoolVar(&opts.JSON, "json", false, "Output machine-readable JSON (ideal for CI and AI agents)")
 	rootCmd.PersistentFlags().BoolVarP(&opts.Quiet, "quiet", "q", false, "Output quiet IDs/status only")
 
-	rootCmd.AddCommand(newProjectCmd(store, &opts))
+	rootCmd.AddCommand(newProjectCmd(store, &opts, cfg.signer))
 	rootCmd.AddCommand(newPackageCmd(store, &opts))
 	rootCmd.AddCommand(newAdminCmd(store, &opts, cfg.buildRepo, cfg.gc))
 	rootCmd.AddCommand(newAuthCmd(&opts))

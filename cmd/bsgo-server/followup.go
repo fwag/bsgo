@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"path"
 	"sort"
 	"strings"
@@ -36,17 +35,9 @@ func (l *stringList) Set(v string) error {
 
 var _ flag.Value = (*stringList)(nil)
 
-// rsasignAllowList returns the allow-list of the server: the built-in rules,
-// then the rules of BSGO_RSASIGN_ALLOW (separated by ";"), then the rules of
-// --rsasign-allow; a later rule replaces an earlier one for the same project
-// pattern.
+// rsasignAllowList returns the allow-list of the server (signing.ParseAllowListEnv).
 func rsasignAllowList(flagRules []string) (*signing.AllowList, error) {
-	var rules []string
-	if env := os.Getenv("BSGO_RSASIGN_ALLOW"); env != "" {
-		rules = append(rules, env)
-	}
-	rules = append(rules, flagRules...)
-	return signing.ParseAllowList(rules...)
+	return signing.ParseAllowListEnv(flagRules...)
 }
 
 // buildJobFile is the object of the first phase holding its BuildJob.

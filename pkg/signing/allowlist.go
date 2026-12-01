@@ -2,6 +2,7 @@ package signing
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"sort"
 	"strings"
@@ -92,6 +93,22 @@ func ParseAllowList(rules ...string) (*AllowList, error) {
 		entries = append(entries, e)
 	}
 	return newAllowList(entries), nil
+}
+
+// AllowEnv is the environment variable that holds allow-list rules.
+const AllowEnv = "BSGO_RSASIGN_ALLOW"
+
+// ParseAllowListEnv returns the allow-list of a process: the built-in rules,
+// then the rules of AllowEnv (separated by ";"), then flagRules (the repeated
+// --rsasign-allow); a later rule replaces an earlier one for the same project
+// pattern. bsgo-server and `bsgo admin rsasign-allow` both use it, so the CLI
+// run with the server's environment shows what the server enforces.
+func ParseAllowListEnv(flagRules ...string) (*AllowList, error) {
+	var rules []string
+	if env := os.Getenv(AllowEnv); env != "" {
+		rules = append(rules, env)
+	}
+	return ParseAllowList(append(rules, flagRules...)...)
 }
 
 func splitRules(rules []string) []string {

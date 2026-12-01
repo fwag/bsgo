@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newProjectCmd(store storage.Store, opts *OutputOptions) *cobra.Command {
+func newProjectCmd(store storage.Store, opts *OutputOptions, signerOpen SignerOpener) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "project",
 		Short: "Manage bsgo projects",
@@ -28,6 +28,7 @@ func newProjectCmd(store storage.Store, opts *OutputOptions) *cobra.Command {
 	cmd.AddCommand(newProjectApplyCmd(store, opts))
 	cmd.AddCommand(newProjectDependencyCmd(store, opts))
 	cmd.AddCommand(newProjectTargetCmd(store, opts))
+	cmd.AddCommand(newProjectSignkeyCmd(store, opts, signerOpen))
 	return cmd
 }
 
