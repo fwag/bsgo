@@ -69,9 +69,9 @@ func der(tag byte, parts ...[]byte) []byte {
 	case n < 0x100:
 		out = append(out, 0x81, byte(n))
 	case n < 0x10000:
-		out = append(out, 0x82, byte(n>>8), byte(n))
+		out = append(out, 0x82, byte(n>>8&0xff), byte(n&0xff))
 	default:
-		out = append(out, 0x83, byte(n>>16), byte(n>>8), byte(n))
+		out = append(out, 0x83, byte(n>>16&0xff), byte(n>>8&0xff), byte(n&0xff))
 	}
 	return append(out, content...)
 }

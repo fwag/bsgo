@@ -66,8 +66,9 @@ follow-up build or `_projectcert.crt` handling.
   patches, SLFO 1.2 source pool/pesign-obs-integration@d7d0366; the 1.1 RPM on
   aisrv is older, 10.2+git20240723): confirmed as above. Corrections: the
   rsasign cpio is built with `find . -type f | cpio -H newc -o` from a staging
-  directory, so entry names are `./<path-in-buildroot>` (the `.sig` cpio uses
-  `<entry>.sig`); 1.2 adds BRP_PESIGN_PACKAGES / `--packages` (substring
+  directory, so entry names are `<path-in-buildroot>` (GNU cpio 2.15 drops the
+  leading `./` that `find .` prints; older ones keep it, readers must accept both;
+  the `.sig` cpio uses `<entry>.sig`); 1.2 adds BRP_PESIGN_PACKAGES / `--packages` (substring
   filter of RPM file names to repack, others are copied to OTHER) and an
   early "No repackage RPMs found, exiting" path; the `.sig` handlers in
   the repackage spec are `*.ko.sig|*.mod.sig` (kernel-sign-file pkcs7),
