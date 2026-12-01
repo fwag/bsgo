@@ -33,8 +33,8 @@ func TestLayerOrderAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sched != worker {
-		t.Errorf("without Macros: both texts must be equal")
+	if got, ok := strings.CutSuffix(worker, "\nMacros:\n%_project base:top\n%_repository standard\n%distribution base:top\n:Macros\n"); !ok || got != sched {
+		t.Errorf("without Macros: worker must be the scheduler text plus the concatconfigs macros:\n%s", worker)
 	}
 	iBase, iTop := strings.Index(sched, "### from base\n"), strings.Index(sched, "### from base:top\n")
 	if iBase < 0 || iTop < 0 || iBase > iTop {
@@ -117,7 +117,8 @@ func TestLayerSchedulerStripsMacros(t *testing.T) {
 	if !strings.Contains(worker, "Macros:\n%vendor SUSE\n%other 1\n:Macros\n") {
 		t.Errorf("worker text lost Macros:\n%s", worker)
 	}
-	if strings.Count(sched, "\n") != strings.Count(worker, "\n") {
+	const addedLines = 6 // the concatconfigs Macros: block appended to the worker text
+	if strings.Count(sched, "\n") != strings.Count(worker, "\n")-addedLines {
 		t.Errorf("stripping must keep the line count (scheduler %d, worker %d)",
 			strings.Count(sched, "\n"), strings.Count(worker, "\n"))
 	}

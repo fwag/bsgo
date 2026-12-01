@@ -90,7 +90,7 @@ func Layer(consumer, consumerRepo string, path []PathElem, load Loader) (schedul
 		}
 		srcs = append(srcs, Source{Project: el.Project, Repo: el.Repo, Text: text})
 	}
-	schedulerText, workerText = LayerTexts(consumer, srcs)
+	schedulerText, workerText = LayerTexts(consumer, consumerRepo, srcs)
 	return schedulerText, workerText, nil
 }
 
@@ -139,7 +139,7 @@ func startsFromScratch(c string) bool {
 // scheduler text (Macros: stripped) and the worker text (Macros: kept).
 // OBS-original prjconf text can be fed through it to build the reference of
 // the round-trip test.
-func LayerTexts(consumer string, srcs []Source) (schedulerText, workerText string) {
+func LayerTexts(consumer, consumerRepo string, srcs []Source) (schedulerText, workerText string) {
 	initial := "%define _project " + consumer + "\n%define _obs_feature_exclude_cpu_constraints 1\n"
 	sched, worker := initial, initial
 	oldThis, oldIn := -1, -1
@@ -162,7 +162,21 @@ func LayerTexts(consumer string, srcs []Source) (schedulerText, workerText strin
 		sched += head + StripMacros(s.Text)
 		worker += head + s.Text
 	}
-	return sched, worker
+	return sched, worker + workerMacros(consumer, consumerRepo)
+}
+
+// workerMacros is the Macros: block bs_srcserver concatconfigs adds to the
+// worker text: %_project, %_repository and %distribution reach the rpm macro
+// table (the "%define" lines of the config header do not), so recipes can
+// test them, for example erlang-rebar's testsuite flavor
+// (%if "%{_repository}" == "standard" ... ExclusiveArch: do-not-build).
+func workerMacros(consumer, consumerRepo string) string {
+	distinfo := consumer
+	if consumerRepo != "standard" {
+		distinfo = consumer + " / " + consumerRepo
+	}
+	return "\nMacros:\n%_project " + consumer + "\n%_repository " + consumerRepo +
+		"\n%distribution " + distinfo + "\n:Macros\n"
 }
 
 func b2i(b bool) int {

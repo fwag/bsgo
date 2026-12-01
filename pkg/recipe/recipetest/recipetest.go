@@ -59,7 +59,7 @@ func LoadConfig(prjconfPath, project, repo, arch string) (*buildconfig.Config, s
 	if err != nil {
 		return nil, "", err
 	}
-	_, worker := buildconfig.LayerTexts(project, []buildconfig.Source{{Project: project, Repo: repo, Text: string(raw)}})
+	_, worker := buildconfig.LayerTexts(project, repo, []buildconfig.Source{{Project: project, Repo: repo, Text: string(raw)}})
 	cfg, err := buildconfig.Parse(worker, arch)
 	if err != nil {
 		return nil, "", fmt.Errorf("parse %s: %w", prjconfPath, err)

@@ -91,7 +91,7 @@ func (lc layerCase) check(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantS, wantW := buildconfig.LayerTexts(lc.consumer, lc.ref)
+	wantS, wantW := buildconfig.LayerTexts(lc.consumer, lc.repo, lc.ref)
 	for _, arch := range arches {
 		for kind, pair := range map[string][2]string{"scheduler": {gotS, wantS}, "worker": {gotW, wantW}} {
 			got, want := parseBoth(t, pair[0], arch), parseBoth(t, pair[1], arch)
@@ -178,7 +178,7 @@ func TestLayerTextsHeaders(t *testing.T) {
 		{Project: "A", Repo: "r1", Text: "Prefer: a\n"},
 		{Project: "A:B", Repo: "r2", Text: "Prefer: b\n"},
 	}
-	sched, _ := buildconfig.LayerTexts("A:B", srcs)
+	sched, _ := buildconfig.LayerTexts("A:B", "r2", srcs)
 	for _, want := range []string{
 		"%define _project A:B\n",
 		"### from A\n%define _repository r1\n%define _is_this_project 0\n%define _is_in_project 1\n#!!line A:0\n",

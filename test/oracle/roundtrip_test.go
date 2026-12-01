@@ -130,7 +130,7 @@ func (c oracleCell) check(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantS, wantW := buildconfig.LayerTexts(c.consumer, c.ref)
+	wantS, wantW := buildconfig.LayerTexts(c.consumer, c.repo, c.ref)
 	for _, arch := range arches {
 		for kind, pair := range map[string][2]string{"scheduler": {gotS, wantS}, "worker": {gotW, wantW}} {
 			var diffs []string

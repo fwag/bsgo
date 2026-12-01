@@ -164,3 +164,46 @@ func TestBuildPrereqs(t *testing.T) {
 		t.Errorf("BuildPrereqs() = %v, want %v", got, want)
 	}
 }
+
+// erlangRebarTestsuite is the testsuite flavor of pool/erlang-rebar
+// (fb6d5e1c): OBS excludes it in "standard" because %{_repository} reaches the
+// rpm macros through the Macros: block of the worker configuration.
+const erlangRebarTestsuite = `Name:           erlang-rebar-testsuite
+%define normal_build    ("%{name}" == "erlang-rebar")
+%define testsuite_build ("%{name}" == "erlang-rebar-testsuite")
+Version:        2.6.4
+Release:        0
+BuildRequires:  erlang >= 26
+%if %{testsuite_build}
+BuildRequires:  erlang-retest >= 1.1.0
+%if "%{_repository}" == "standard"
+ExclusiveArch:  do-not-build
+%endif
+%endif
+`
+
+func TestParseSpecRepositoryMacro(t *testing.T) {
+	tests := []struct {
+		name     string
+		repo     string
+		wantExcl []string
+		wantDeps []string
+	}{
+		{"standard excludes every arch", "standard", []string{"do-not-build"}, []string{"erlang >= 26", "erlang-retest >= 1.1.0"}},
+		{"other repository builds", "SLFO", nil, []string{"erlang >= 26", "erlang-retest >= 1.1.0"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, worker := buildconfig.LayerTexts("SUSE:SLFO:1.2", tt.repo,
+				[]buildconfig.Source{{Project: "SUSE:SLFO:1.2", Repo: tt.repo, Text: "Prefer: x\n"}})
+			info, err := recipe.Parse(testConfig(t, worker), "erlang-rebar-testsuite.spec", []byte(erlangRebarTestsuite),
+				recipe.Options{Package: "erlang-rebar", Flavor: "erlang-rebar-testsuite"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(info.ExclArch, tt.wantExcl) || !reflect.DeepEqual(info.Deps, tt.wantDeps) {
+				t.Errorf("ExclArch = %v, Deps = %v; want %v, %v", info.ExclArch, info.Deps, tt.wantExcl, tt.wantDeps)
+			}
+		})
+	}
+}

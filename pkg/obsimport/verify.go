@@ -56,7 +56,7 @@ func verifyCell(prj *manifest.ProjectManifest, prjconf, repo, consumer string, a
 	if err != nil {
 		return nil, err
 	}
-	wantS, wantW := buildconfig.LayerTexts(consumer, []buildconfig.Source{{Project: name, Repo: repo, Text: prjconf}})
+	wantS, wantW := buildconfig.LayerTexts(consumer, repo, []buildconfig.Source{{Project: name, Repo: repo, Text: prjconf}})
 	var out []Mismatch
 	for _, arch := range arches {
 		for _, c := range []struct{ output, got, want string }{
