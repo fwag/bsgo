@@ -1,0 +1,27 @@
+<patchinfo incident="116">
+  <issue tracker="bnc" id="1254313">VUL-0: CVE-2025-13699: mariadb,mariadb-100: MariaDB mariadb-dump Utility Directory Traversal Remote Code Execution Vulnerability</issue>
+  <issue tracker="bnc" id="1254476">mariadb: file conflict between mariadb and libmariadb_plugins</issue>
+  <issue tracker="bnc" id="1243040">File conflict between mariadb and libmariadb_plugins packages</issue>
+  <issue tracker="bnc" id="1252162">Please fix the %licence tag for mariadb</issue>
+  <issue tracker="cve" id="2025-13699">VUL-0: CVE-2025-13699: mariadb,mariadb-100: MariaDB mariadb-dump Utility Directory Traversal Remote Code Execution Vulnerability</issue>
+  <packager>ateixeira</packager>
+  <rating>important</rating>
+  <category>security</category>
+  <message>Updating mariadb might impact the database service. Do you want to proceed with the update?</message>
+  <summary>Security update for mariadb</summary>
+  <description>This update for mariadb fixes the following issues:
+
+- Update to 11.8.5:
+  * CVE-2025-13699: Fixed Directory Traversal Remote Code Execution
+    Vulnerability (bsc#1254313)
+
+Other fixes:
+
+- Add %license tags to license files (bsc#1252162)
+- Add INSTALL_DOCREADMEDIR cmake flag to install readme and license files
+- Remove client plugin parsec.so, it is shipped by libmariadb_plugins
+  (bsc#1243040, bsc#1254476)
+</description>
+  <package>mariadb</package>
+  <seperate_build_arch/>
+</patchinfo>

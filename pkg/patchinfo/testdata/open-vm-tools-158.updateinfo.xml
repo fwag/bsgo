@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<updates>
+  <update from="kallan" status="stable" type="security" version="1">
+    <id>158</id>
+    <title>Security update of open-vm-tools</title>
+    <severity>important</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1759754324"/>
+    <references>
+      <reference href="https://www.suse.com/security/cve/CVE-2025-41244.html" id="CVE-2025-41244" title="VUL-0: CVE-2025-41244: open-vm-tools: local privilege escalation vulnerability" type="cve"/>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1250373" id="1250373" title="VUL-0: CVE-2025-41244: open-vm-tools: local privilege escalation vulnerability" type="bugzilla"/>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1250692" id="1250692" title="open-vm-tools version 13.0.5 has been released - please rebaseopen-vm-tools 13.0.5 was released on Sept 29, 2025 - based on build 24915695  There are no new features in the open-vm-tools 13.0.5 release.  This is primarily a maintenance release that addres" type="bugzilla"/>
+    </references>
+    <description>This update for open-vm-tools fixes the following issues:
+
+Update to open-vm-tools 13.0.5 based on build 24915695. (boo#1250692):
+
+Please refer to the Release Notes at
+https://github.com/vmware/open-vm-tools/blob/stable-13.0.5/ReleaseNotes.md.
+
+The granular changes that have gone into the open-vm-tools 13.0.5 release
+are in the ChangeLog at
+https://github.com/vmware/open-vm-tools/blob/stable-13.0.5/open-vm-tools/ChangeLog.
+
+There are no new features in the open-vm-tools 13.0.5 release. This is
+primarily a maintenance release that addresses a security issue.
+
+This release resolves and includes the patch for CVE-2025-41244. For more
+information on this vulnerability and its impact on Broadcom products,
+see VMSA-2025-0015.
+
+A minor enhancement has been made for Guest OS Customization. The
+DeployPkg plugin has been updated to use "systemctl reboot", if available.
+
+For a more complete list of issues addressed in this release, see the
+What's New and Resolved Issues section of the Release Notes.
+</description>
+    <pkglist>
+      <collection>
+        <package name="open-vm-tools" epoch="0" version="13.0.5" release="160000.1.1" arch="x86_64" src="x86_64/open-vm-tools-13.0.5-160000.1.1.x86_64.rpm">
+          <filename>open-vm-tools-13.0.5-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="open-vm-tools-desktop" epoch="0" version="13.0.5" release="160000.1.1" arch="x86_64" src="x86_64/open-vm-tools-desktop-13.0.5-160000.1.1.x86_64.rpm">
+          <filename>open-vm-tools-desktop-13.0.5-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="open-vm-tools" epoch="0" version="13.0.5" release="160000.1.1" arch="src" src="src/open-vm-tools-13.0.5-160000.1.1.src.rpm">
+          <filename>open-vm-tools-13.0.5-160000.1.1.src.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+    <patchinforef>SUSE:SLFO:1.2/patchinfo.20251006123844251143.90520734224245</patchinforef>
+  </update>
+</updates>

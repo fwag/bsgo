@@ -1,0 +1,15 @@
+<patchinfo incident="12">
+  <packager>nstange</packager>
+  <rating>important</rating>
+  <category>recommended</category>
+  <summary>Recommended update for the initial kernel livepatch</summary>
+  <description>
+
+This update contains initial livepatches for the SUSE Linux Enterprise Server 16.0 and SUSE Linux Micro 6.2 kernel update.
+
+</description>
+  <package>kernel-livepatch-SLE16_Update_1</package>
+  <package>kernel-livepatch-SLE16-RT_Update_1</package>
+  <reboot_needed/>
+  <seperate_build_arch/>
+</patchinfo>
