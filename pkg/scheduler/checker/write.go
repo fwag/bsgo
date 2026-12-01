@@ -20,6 +20,7 @@ func (ps *pass) emitAndStore() error {
 		return err
 	}
 	sink := ps.c.d.Sink
+	ps.buildPatchinfos()
 	moved, err := ps.movedOn()
 	if err != nil {
 		return err
@@ -91,7 +92,7 @@ func (ps *pass) changedRows() []*storage.PackageBuildState {
 		if d.job != nil {
 			row.JobID, row.Bcnt, row.Versrel = d.job.JobID, d.job.BCnt, d.job.Versrel
 		}
-		if !sameRow(ps.row(d.unit), row) {
+		if d.rewrite || !sameRow(ps.row(d.unit), row) {
 			rows = append(rows, row)
 		}
 	}
@@ -110,7 +111,7 @@ func sameRow(old, next *storage.PackageBuildState) bool {
 func (ps *pass) clearForced() error {
 	var units []storage.UnitRef
 	for _, d := range ps.out.list {
-		if d.job != nil && ps.isForced(d.unit) {
+		if (d.job != nil || d.built) && ps.isForced(d.unit) {
 			units = append(units, storage.UnitRef{Package: d.unit.pkg, Flavor: d.unit.flavor})
 		}
 	}

@@ -30,7 +30,7 @@ func (ps *pass) buildGraph() {
 	ps.buildProducers()
 	var nodes []*unit
 	for _, u := range ps.units {
-		if u.fixed == nil {
+		if u.fixed == nil && u.patch == nil {
 			nodes = append(nodes, u)
 		}
 	}

@@ -578,6 +578,10 @@ func (s *MemoryStore) upsertLocked(st *PackageBuildState) {
 	cp.UpdatedAt = time.Now()
 	if prev, ok := s.states[buildStateKey(&cp)]; ok {
 		preserveBuildIdentity(&cp, prev)
+	} else if cp.State == StateSucceeded {
+		// Like the PostgreSQL insert: a first row that succeeded is its own
+		// last successful build.
+		cp.BuiltMeta, cp.BuiltCommit = cp.Meta, cp.SourceCommit
 	}
 	s.states[buildStateKey(&cp)] = &cp
 }

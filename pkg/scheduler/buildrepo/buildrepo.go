@@ -135,6 +135,18 @@ func UseForBuild(b bininfo.BinInfo) bool {
 	return !strings.HasSuffix(b.Name, "-debuginfo") && !strings.HasSuffix(b.Name, "-debugsource")
 }
 
+// StateHash is the hash a repository state records: the content hash of the
+// build repository index, combined with the digest of the updateinfo of its
+// patchinfos (patchinfo.StateDigest; "" when there is none), so that a changed
+// updateinfo marks the repository as not yet published.
+func StateHash(indexHash, updateinfoDigest string) string {
+	if updateinfoDigest == "" || indexHash == "" {
+		return indexHash
+	}
+	sum := sha256.Sum256([]byte(indexHash + "\x00" + updateinfoDigest))
+	return hex.EncodeToString(sum[:])
+}
+
 // Index is the current content of a build repository.
 type Index struct {
 	// Hash is the content address: sha256 over the solv blob and the entries.

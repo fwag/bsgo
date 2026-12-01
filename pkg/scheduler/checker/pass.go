@@ -13,6 +13,7 @@ import (
 
 	"github.com/openSUSE/bsgo/pkg/buildconfig"
 	"github.com/openSUSE/bsgo/pkg/manifest"
+	"github.com/openSUSE/bsgo/pkg/patchinfo"
 	"github.com/openSUSE/bsgo/pkg/recipe"
 	"github.com/openSUSE/bsgo/pkg/solv"
 	"github.com/openSUSE/bsgo/pkg/storage"
@@ -26,7 +27,10 @@ type unit struct {
 	commit            string
 	recipeFile        string
 	info              *recipe.Info
-	svcDeps           []string // obs-service packages of buildtime services
+	// patch is set for a patchinfo unit: it has no recipe, no dependencies
+	// and is decided after all other units (patchinfo.go).
+	patch   *patchinfo.Patchinfo
+	svcDeps []string // obs-service packages of buildtime services
 	// genDeps are the build requires the recipe generated for the current
 	// commit (%generate_buildrequires), genDigest identifies them; empty when
 	// the recipe generated none yet.

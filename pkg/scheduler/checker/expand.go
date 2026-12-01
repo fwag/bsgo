@@ -16,7 +16,7 @@ import (
 // expander's OBS error text.
 func (ps *pass) expandUnits() error {
 	for _, u := range ps.units {
-		if u.fixed != nil {
+		if u.fixed != nil || u.patch != nil {
 			continue
 		}
 		// Buildtime service packages are not expanded here: like OBS

@@ -83,6 +83,9 @@ func (ps *pass) unitsOf(pkg *manifest.PackageManifest) ([]*unit, error) {
 	if v := ps.packageFlagExclusion(pkg.Package.Name); v != nil {
 		return ps.fixedUnit(pkg, v.state, v.details), nil
 	}
+	if pkg.Patchinfo != nil {
+		return ps.patchinfoUnit(pkg), nil
+	}
 	if pkg.Source.Git == "" || pkg.Source.Commit == "" {
 		return ps.fixedUnit(pkg, storage.StateBroken, "no pinned source commit"), nil
 	}

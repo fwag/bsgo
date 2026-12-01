@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/openSUSE/bsgo/pkg/constraints"
+	"github.com/openSUSE/bsgo/pkg/patchinfo"
 	"github.com/openSUSE/bsgo/pkg/storage"
 )
 
@@ -26,6 +27,13 @@ type decision struct {
 	cancel string
 	// reason is the structured cause of a blocked decision.
 	reason *storage.BlockedReason
+	// patchBuild is the build of a patchinfo unit that the pass carries out
+	// inline; built and rewrite record that it ran: the row is written even
+	// when it looks unchanged (a rebuild changes the digest in meta) and a
+	// forced request is consumed.
+	patchBuild *patchinfo.BuildRequest
+	built      bool
+	rewrite    bool
 }
 
 type outcomes struct {
@@ -72,6 +80,7 @@ func (ps *pass) decideAll() {
 		}
 		ps.markCycleNotReady(g)
 	}
+	ps.decidePatchinfos()
 }
 
 // Passes over the members of a dependency cycle (BSSched::Checker handlecycle).

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/openSUSE/bsgo/pkg/scheduler/buildrepo"
 	"github.com/openSUSE/bsgo/pkg/storage"
 )
 
@@ -25,7 +26,7 @@ func (ps *pass) recordRepoState(counts map[string]int, configError string) error
 		if err != nil {
 			return fmt.Errorf("read build repository index: %w", err)
 		}
-		hash = idx.Hash
+		hash = buildrepo.StateHash(idx.Hash, ps.updateinfoDigest())
 	}
 	state, details, write := storage.DeriveRepoState(storage.RepoStateInput{
 		ConfigError: configError, Counts: counts, PublishEnabled: ps.target.Flags.Publish,

@@ -82,6 +82,8 @@ type Deps struct {
 	Indexes Indexes
 	DoD     DoD
 	Sink    JobSink
+	// Patchinfo builds patchinfo units; nil leaves them blocked.
+	Patchinfo PatchinfoBuilder
 	// Pools caches path pools; nil creates a small private cache.
 	Pools *solv.PoolCache
 	// Now is the clock; nil means time.Now.
