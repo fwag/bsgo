@@ -37,3 +37,14 @@ func TestProjectStatusTableGolden(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectStatusTableNoANSIWhenNotTTY(t *testing.T) {
+	rows := []RepoCountsEntry{
+		{Repo: "standard", Arch: "x86_64", TotalUnits: 4, Counts: map[string]int{"succeeded": 3, "failed": 1}},
+	}
+	res := &ProjectStatusResult{Project: "p", TotalPackages: 4, TotalUnits: 4, PerRepository: rows}
+	got := formatProjectStatusHuman(res, statusView{limit: defaultStatusLimit})
+	if strings.Contains(got, "\x1b") {
+		t.Errorf("ANSI escape in non-TTY output:\n%q", got)
+	}
+}

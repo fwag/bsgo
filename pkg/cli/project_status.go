@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/lipgloss/table"
 	"github.com/openSUSE/bsgo/pkg/storage"
 	"github.com/spf13/cobra"
 )
@@ -323,7 +324,7 @@ func writePerRepository(sb *strings.Builder, rows []RepoCountsEntry) {
 	}
 	header := append([]string{"REPO/ARCH"}, cols...)
 	header = append(header, "TOTAL")
-	table := [][]string{header}
+	data := make([][]string, 0, len(rows)+1)
 	totals := make([]int, len(cols)+1)
 	for _, r := range rows {
 		line := []string{r.Repo + "/" + r.Arch}
@@ -333,14 +334,14 @@ func writePerRepository(sb *strings.Builder, rows []RepoCountsEntry) {
 		}
 		line = append(line, fmt.Sprintf("%d", r.TotalUnits))
 		totals[len(cols)] += r.TotalUnits
-		table = append(table, line)
+		data = append(data, line)
 	}
 	last := []string{"TOTAL"}
 	for _, n := range totals {
 		last = append(last, fmt.Sprintf("%d", n))
 	}
-	table = append(table, last)
-	sb.WriteString("\n" + formatTable(table) + "\n")
+	data = append(data, last)
+	sb.WriteString("\n" + formatTable(header, data) + "\n")
 }
 
 // cellCount renders a table count, a dash for zero.
@@ -351,38 +352,57 @@ func cellCount(n int) string {
 	return fmt.Sprintf("%d", n)
 }
 
-// formatTable aligns rows into columns: the first left, the others right.
-// The first row is the header and the last one the totals, both set off by a rule.
-func formatTable(table [][]string) string {
-	width := make([]int, len(table[0]))
-	for _, row := range table {
-		for i, c := range row {
-			width[i] = max(width[i], len(c))
-		}
-	}
-	var sb strings.Builder
-	rule := 0
-	for _, w := range width {
-		rule += w + 2
-	}
-	for ri, row := range table {
-		if ri == len(table)-1 && ri > 1 {
-			sb.WriteString(strings.Repeat("-", rule-2) + "\n")
-		}
-		for i, c := range row {
-			pad := strings.Repeat(" ", width[i]-len(c))
-			if i == 0 {
-				sb.WriteString(c + pad)
-				continue
+// stateColors are the header colours of the state columns, matching the
+// colours of the state samples below the table.
+var stateColors = map[string]string{
+	storage.StateSucceeded:    "#2ECC71",
+	storage.StateFailed:       "#FF3333",
+	storage.StateBroken:       "#FF3333",
+	storage.StateUnresolvable: "#E5C07B",
+	storage.StateBlocked:      "#C678DD",
+	storage.StateScheduled:    "#00BFFF",
+	storage.StateDispatching:  "#00BFFF",
+	storage.StateBuilding:     "#00BFFF",
+	storage.StateSigning:      "#00BFFF",
+	storage.StateFinished:     "#2ECC71",
+	storage.StateExcluded:     "#888888",
+	storage.StateDisabled:     "#888888",
+}
+
+// formatTable renders a rounded table: the first column left aligned, the
+// others right aligned, a bold coloured header and a bold last row of totals.
+// Colours are dropped by lipgloss when stdout is not a terminal.
+func formatTable(header []string, data [][]string) string {
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#666666"))
+	t := table.New().
+		Border(lipgloss.RoundedBorder()).
+		BorderStyle(dim).
+		BorderRow(true).
+		Headers(header...).
+		Rows(data...).
+		StyleFunc(func(row, col int) lipgloss.Style {
+			st := lipgloss.NewStyle().Padding(0, 1)
+			if col > 0 {
+				st = st.Align(lipgloss.Right)
 			}
-			sb.WriteString("  " + pad + c)
-		}
-		sb.WriteString("\n")
-		if ri == 0 {
-			sb.WriteString(strings.Repeat("-", rule-2) + "\n")
-		}
-	}
-	return strings.TrimRight(sb.String(), "\n")
+			switch {
+			case row == table.HeaderRow:
+				st = st.Bold(true)
+				if c, ok := stateColors[header[col]]; ok {
+					st = st.Foreground(lipgloss.Color(c))
+				}
+			case row == len(data)-1:
+				st = st.Bold(true)
+			case data[row][col] == "-":
+				st = st.Foreground(lipgloss.Color("#666666"))
+			case col > 0 && col < len(header)-1:
+				if c, ok := stateColors[header[col]]; ok {
+					st = st.Foreground(lipgloss.Color(c))
+				}
+			}
+			return st
+		})
+	return t.String()
 }
 
 func writeRepositories(sb *strings.Builder, repos []RepoStateEntry) {
