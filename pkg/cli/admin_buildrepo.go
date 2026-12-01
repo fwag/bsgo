@@ -147,11 +147,36 @@ func runBuildRepoRebuild(ctx context.Context, store storage.Store, open BuildRep
 	if err != nil {
 		return nil, err
 	}
-	units := indexer.UnitsFromKeys(p, keys)
+	units, err := withoutPatchinfos(ctx, store, p.Project, indexer.UnitsFromKeys(p, keys))
+	if err != nil {
+		return nil, err
+	}
 	if len(units) == 0 {
 		return nil, fmt.Errorf("no unit has uploaded results for %s", p)
 	}
 	return adm.Indexer.Rebuild(ctx, p, units, dryRun)
+}
+
+// withoutPatchinfos drops the artifact directories of patchinfo packages: their
+// bininfo.json lists frozen copies that must never enter the build repository.
+func withoutPatchinfos(ctx context.Context, store storage.Store, project string, units []string) ([]string, error) {
+	pkgs, err := store.ListPackages(ctx, project)
+	if err != nil {
+		return nil, fmt.Errorf("listing packages of %s: %w", project, err)
+	}
+	skip := map[string]bool{}
+	for _, pkg := range pkgs {
+		if pkg.Patchinfo != nil {
+			skip[pkg.Package.Name] = true
+		}
+	}
+	kept := make([]string, 0, len(units))
+	for _, u := range units {
+		if !skip[u] {
+			kept = append(kept, u)
+		}
+	}
+	return kept, nil
 }
 
 func renderRebuild(w io.Writer, res *indexer.RebuildResult, opts OutputOptions) error {

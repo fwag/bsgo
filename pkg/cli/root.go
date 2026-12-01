@@ -12,6 +12,7 @@ type rootConfig struct {
 	buildRepo BuildRepoOpener
 	gc        GCOpener
 	signer    SignerOpener
+	objects   ObjectReaderOpener
 }
 
 // WithBuildRepoOpener replaces the environment-driven S3/NATS connection of
@@ -32,8 +33,14 @@ func WithSignerOpener(o SignerOpener) RootOption {
 	return func(c *rootConfig) { c.signer = o }
 }
 
+// WithObjectReaderOpener replaces the environment-driven S3 connection of
+// "patchinfo show" (used by tests).
+func WithObjectReaderOpener(o ObjectReaderOpener) RootOption {
+	return func(c *rootConfig) { c.objects = o }
+}
+
 func NewRootCommand(store storage.Store, options ...RootOption) *cobra.Command {
-	cfg := rootConfig{buildRepo: openBuildRepoFromEnv, gc: openGCFromEnv, signer: openSignerFromEnv}
+	cfg := rootConfig{buildRepo: openBuildRepoFromEnv, gc: openGCFromEnv, signer: openSignerFromEnv, objects: openObjectReaderFromEnv}
 	for _, o := range options {
 		o(&cfg)
 	}
@@ -55,6 +62,7 @@ func NewRootCommand(store storage.Store, options ...RootOption) *cobra.Command {
 	rootCmd.AddCommand(newAuthCmd(&opts))
 	rootCmd.AddCommand(newWatchCmd(store, &opts))
 	rootCmd.AddCommand(newJobCmd(&opts))
+	rootCmd.AddCommand(newPatchinfoCmd(store, &opts, cfg.objects))
 
 	return rootCmd
 }
