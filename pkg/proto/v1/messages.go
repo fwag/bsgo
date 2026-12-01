@@ -69,9 +69,47 @@ type BuildJob struct {
 	// Constraints are the resolved build job constraints (OBS _constraints,
 	// recipe and project configuration, plus the manifest override). Nil
 	// means unconstrained.
-	Constraints   *JobConstraints     `json:"constraints,omitempty"`
+	Constraints *JobConstraints `json:"constraints,omitempty"`
+	// Followup, when set, makes this job the second phase of a signed build
+	// (pesign-obs-integration, plan 07): the worker builds Followup.File from
+	// the files of the first phase instead of the package recipe. Nil for
+	// every ordinary job.
+	Followup      *Followup           `json:"followup,omitempty"`
 	Destination   ArtifactDestination `json:"destination"`
 	CreatedAtUnix int64               `json:"created_at_unix"`
+}
+
+// Followup describes the follow-up build of a job (OBS: the job's
+// followupfile). The follow-up runs the same job ID with the same BuildInfo
+// (bdeps, config, release, disturl, flavor) as the first phase; only the
+// recipe and the sources differ.
+type Followup struct {
+	// File is the recipe to build, for example pesign-repackage.spec. It is
+	// one of Inputs.
+	File string `json:"file"`
+	// Step counts the follow-up builds of the job, from 1; the server fails
+	// the job when it would exceed signing.MaxFollowups.
+	Step int `json:"step"`
+	// Inputs are the files of the first phase (RPMs, OTHER files, rsasign
+	// archives and their .sig, _projectcert.crt) that the worker downloads
+	// into the source directory under their Filename. The worker checks each
+	// SHA256.
+	Inputs []FollowupInput `json:"inputs"`
+	// LogKey is the object key of the build log of the first phase, which the
+	// final log continues. Empty when there is none.
+	LogKey string `json:"log_key,omitempty"`
+	// ProvenanceKey is the object key of the SLSA provenance statement of the
+	// first phase, which the follow-up reuses with the subjects of its own
+	// results. Empty when there is none.
+	ProvenanceKey string `json:"provenance_key,omitempty"`
+}
+
+// FollowupInput is a file the follow-up build receives as a source.
+type FollowupInput struct {
+	Filename string `json:"filename"`
+	S3Key    string `json:"s3_key"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
 }
 
 // BuildInfo carries everything the worker needs for a hermetic build. It is
@@ -107,6 +145,11 @@ type BuildInfo struct {
 	// contain; empty when none were generated yet. The worker reports a run
 	// whose generated requires differ with PhaseGenBuildReqs.
 	GenBuildReqs string `json:"genbuildreqs,omitempty"`
+	// SSLCert is the PEM X.509 certificate of the project signing key (OBS
+	// _projectcert.crt). The worker writes it as _projectcert.crt into the
+	// source directory when the recipe asks for it (# needssslcertforbuild).
+	// Empty when signing of follow-up builds is off or the project has no key.
+	SSLCert string `json:"sslcert,omitempty"`
 }
 
 // Bdep is one build dependency binary. SHA256 is the binary identity.

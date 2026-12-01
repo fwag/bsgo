@@ -97,6 +97,25 @@ message BuildJob {
 
   // Resolved build constraints (OBS-compatible, see below). Absent = none.
   JobConstraints constraints = 13;
+
+  // Second phase of a signed build (plan 07, see "Follow-up builds" below).
+  // Absent for every ordinary job.
+  Followup followup = 14;
+}
+
+message Followup {
+  string file = 1;            // recipe to build, one of inputs (pesign-repackage.spec)
+  int32 step = 2;             // 1 for the first follow-up, at most 3
+  repeated FollowupInput inputs = 3;  // first-phase files, downloaded as sources
+  string log_key = 4;         // object key of the first-phase build.log
+  string provenance_key = 5;  // object key of the first-phase SLSA statement
+}
+
+message FollowupInput {
+  string filename = 1;        // name inside the source directory
+  string s3_key = 2;
+  string sha256 = 3;          // checked by the worker
+  int64 size = 4;
 }
 
 message JobConstraints {
@@ -123,6 +142,7 @@ message BuildInfo {
   string meta = 9;            // echoed back in the job-finished message
   int32 logidlelimit = 10;    // seconds without output before ABORTED; 0 = off (worker enforced)
   int32 jobs = 11;            // --jobs; 0 = Resources.vcpus
+  string sslcert = 13;        // PEM project certificate (_projectcert.crt), plan 07
 }
 
 message Bdep {
@@ -393,6 +413,43 @@ list holds the binaries plus `bininfo.json`, `_slsa_provenance.json`,
 the real object key. The worker does not emit a publication request for
 BuildInfo jobs; the indexer integrates the binaries from this message.
 
+#### Follow-up builds (plan 07: rsasign / pesign repackaging)
+The wire types exist (`pkg/proto/v1`, `pkg/signing`); the worker and state
+handler behavior below is implemented in plan 07 P5-P7.
+
+Recipes that use pesign-obs-integration (kernels, kernel module packages,
+bootloaders) build in two phases like OBS, because the signing key never
+reaches a build host. Everything below is off unless `bsgo-server
+--sign-followup` (`BSGO_SIGN_FOLLOWUP`) is set; without it no message differs
+from the format above.
+
+* `buildinfo.sslcert` carries the PEM certificate of the project signing key
+  (`bsgo-signd` `CERT`, see spec 05). The worker writes it as
+  `_projectcert.crt` into the source directory when the recipe contains
+  `# needssslcertforbuild` (also in the follow-up). It is empty for projects
+  without a key.
+* Phase 1 is an ordinary job. When its results contain `*.cpio.rsasign` the
+  worker uploads all results (RPMs, OTHER files, rsasign archives,
+  `build.log`, provenance) below `<unit prefix>followup-<job id>/` instead of
+  the unit prefix, plus `_buildjob.json` (the `BuildJob` of phase 1), and
+  reports `SUCCEEDED`. The state handler then sends the job to the signing
+  stage in mode `rsasign`.
+* The signing stage in mode `rsasign` (below) signs only the rsasign archives.
+  On its answer the state handler publishes the stored `BuildJob` again on
+  `bsgo.jobs.pending` with `followup` set (same `job_id`, JetStream message ID
+  `<job id>#followup<step>`) and the unit goes back to `scheduled`.
+* A follow-up worker downloads `followup.inputs` (sha256 checked) into the
+  source directory under their `filename`, writes `_projectcert.crt` again,
+  builds `followup.file` with the same bdeps, configuration, release, disturl
+  and flavor, and uploads the results to the unit prefix. Its `SUCCEEDED`
+  status carries `followup_step`. The results go through the normal signing
+  stage (RPMs, provenance) and are integrated. A follow-up whose results again
+  contain an rsasign archive is another step; after step 3 the job fails with
+  `maximum followup steps reached` (bs_signer `$max_followupsteps`).
+* Which units use the mechanism is decided by an allow-list in the server
+  configuration (`--rsasign-allow`, plan 07 D3); other units are integrated as
+  built.
+
 #### Signing stage (plan 02, S3): `bsgo.signing.finished` and `bsgo.signing.signed`
 With signing on (`--sign-rpms`, default true) a `SUCCEEDED` status of a job that
 uploaded RPMs does not integrate: the state handler sets the unit to `signing`
@@ -414,6 +471,24 @@ the same JSON object:
  "artifacts": [{"filename": "...", "s3_key": "...", "sha256": "...", "size_bytes": 0}],
  "error": ""}
 ```
+
+Two optional fields select the rsasign mode (plan 07): `"mode": "rsasign"` and
+`"followup": {"file": "pesign-repackage.spec", "step": 1}`. Both are absent in
+the normal RPM mode. In rsasign mode the request lists the first-phase results
+at the staging prefix; the signer signs only the `*.cpio.rsasign` archives (no
+RPMs, no provenance): every regular entry of an archive gets a raw RSA PKCS#1
+v1.5 signature over the SHA-256 of its content, written as entry `<name>.sig`
+(header copied from the entry) into `<archive>.sig` next to the archive; the
+project certificate is uploaded as `_projectcert.crt` there too. Entries that
+could double as another kind of signature are refused (content starting with
+`DSSEv1 `, content ending with an OpenPGP v4/v5/v6 hash trailer, non-regular
+entries, hard links, absolute or `..` names), and the job fails without a
+retry; so does a package that is not on the allow-list. The answer repeats
+`mode` and `followup`, and its artifact list is the request's plus the `.sig`
+archives and `_projectcert.crt`. The result depends only on the archives and
+the key, so a retry or redelivery uploads identical objects. A unit in state
+`signing` whose `job_id` matches is processed as before; after the answer the
+state handler schedules the follow-up build instead of integrating.
 
 The request lists the artifacts as the worker reported them (unsigned sha256).
 The signer processes it only while the unit is in state `signing` with the same

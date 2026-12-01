@@ -244,6 +244,8 @@ jobstatus.succeeded: no rsasign -> signing (rpm) -> finished -> integrate -> suc
 - P8 CLI `bsgo project signkey sslcert <project> [--json]`, allow-list
   introspection, delete pkg/signd/efi, plan 02/03 notes.
 - P9 (optional) RAWSIGNMANY bulk signing.
+Status: P0-P4 done (cert format, CERT/SSLCert, internal/cpio, rsasign.go,
+rsasign stage mode with AllowList, wire types and docs/specs/02); P5-P8 open.
 Hackweek minimum: P0.1-P0.3, P1-P8 (P6 without log concatenation). Defer P9,
 plain .rsasign, .dsc / *.followup.spec / mkosi follow-ups.
 

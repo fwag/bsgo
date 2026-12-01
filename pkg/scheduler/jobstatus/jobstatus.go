@@ -38,6 +38,9 @@ type Message struct {
 	Artifacts    []indexer.Artifact `json:"artifacts"`
 	// GenBuildReqs is the _generated_buildreqs file of a GENBUILDREQS job.
 	GenBuildReqs string `json:"genbuildreqs"`
+	// FollowupStep is the follow-up step (from 1) a SUCCEEDED message of a
+	// follow-up build reports; 0 for a first-phase build.
+	FollowupStep int `json:"followup_step,omitempty"`
 }
 
 // Store is the build state table; storage.Store satisfies it.
