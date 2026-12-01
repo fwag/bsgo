@@ -282,6 +282,15 @@ func (ap *artifactPlanner) planUnit(ctx context.Context, p *Plan, dir string, fi
 	if len(candidates) == 0 {
 		return nil
 	}
+	if isStagingDir(dir) {
+		// First phase of a follow-up build (plan 07, D4): nothing in it is
+		// a current build of the unit; what the integrated binaries still
+		// reference was kept above.
+		for _, o := range candidates {
+			p.drop(o)
+		}
+		return nil
+	}
 	live, err := ap.live(ctx, dir)
 	if err != nil {
 		return err
@@ -305,6 +314,12 @@ func (ap *artifactPlanner) planUnit(ctx context.Context, p *Plan, dir string, fi
 		}
 	}
 	return nil
+}
+
+// isStagingDir reports whether dir is the staging directory of a follow-up
+// build, <unit directory>/followup-<job id>.
+func isStagingDir(dir string) bool {
+	return strings.HasPrefix(path.Base(dir), "followup-")
 }
 
 // matchesIndexed reports whether file name carries the version-release of a

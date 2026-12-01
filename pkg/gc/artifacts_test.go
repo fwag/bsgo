@@ -218,6 +218,25 @@ func TestPlanArtifactGC(t *testing.T) {
 			want: []string{"artifacts/p/standard/x86_64/gcc13:cross-aarch64-gcc13:cross-aarch64-gcc13/cross-1-1.x86_64.rpm"},
 		},
 		{
+			name: "follow-up staging directory is deleted after the grace, what an index references stays",
+			setup: func(e *artEnv) {
+				stage := unitDir + "followup-job1/"
+				e.index(x86, "h", unitDir+"patch-2-2.x86_64.rpm", stage+"patch-1-1.x86_64.rpm")
+				e.put(unitDir+"patch-2-2.x86_64.rpm", 2*day)
+				e.bininfo(unitDir, 2*day, "patch-2-2.x86_64.rpm")
+				e.put(stage+"patch-1-1.x86_64.rpm", 5*day) // integrated as built (D7)
+				e.bininfo(stage, 5*day, "patch-1-1.x86_64.rpm")
+				e.put(stage+"k.cpio.rsasign", 5*day)
+				e.put(stage+"k.cpio.rsasign.sig", 5*day)
+				e.put(stage+"_buildjob.json", 5*day)
+				e.put(stage+"young.sig", day/2) // a follow-up may still need it
+			},
+			want: []string{
+				unitDir + "followup-job1/bininfo.json", unitDir + "followup-job1/k.cpio.rsasign",
+				unitDir + "followup-job1/k.cpio.rsasign.sig", unitDir + "followup-job1/_buildjob.json",
+			},
+		},
+		{
 			name: "foreign key shapes are not touched",
 			setup: func(e *artEnv) {
 				e.index(x86, "h", unitDir+"patch-2-2.x86_64.rpm")
