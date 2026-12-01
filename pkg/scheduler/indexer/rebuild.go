@@ -55,47 +55,21 @@ func UnitsFromKeys(p buildrepo.Prpa, keys []string) []string {
 // the bininfo.json of every unit in units instead of updating the current
 // blob incrementally. It writes nothing when dryRun is set.
 func (ix *Indexer) Rebuild(ctx context.Context, p buildrepo.Prpa, units []string, dryRun bool) (*RebuildResult, error) {
-	cur, err := ix.Reader.Index(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	bins, entries, err := ix.collectUnits(ctx, p, units)
-	if err != nil {
-		return nil, err
-	}
-	kbins, kentries, kept, err := ix.collectKept(ctx, cur.Entries, units)
-	if err != nil {
-		return nil, err
-	}
-	bins, entries = append(bins, kbins...), append(entries, kentries...)
-	blob, err := solv.BuildUnitSolv(p.Arch, bins)
-	if err != nil {
-		return nil, fmt.Errorf("index %s: %w", p, err)
-	}
-	raw, err := buildrepo.EncodeEntries(entries)
-	if err != nil {
-		return nil, err
-	}
-	res := &RebuildResult{
-		Prpa: p.String(), Units: len(units) + len(kept), Binaries: len(entries), DryRun: dryRun,
-		SolvBytes: len(blob), EntriesBytes: len(raw), NewHash: buildrepo.ContentHash(blob, raw),
-		OldHash: cur.Hash, KeptUnits: kept,
-	}
-	res.Changed = res.NewHash != res.OldHash
 	if dryRun {
+		res, _, _, _, err := ix.computeRebuild(ctx, p, units)
+		if err != nil {
+			return nil, err
+		}
+		res.DryRun = true
 		return res, nil
 	}
-	lease, err := ix.lease(ctx, p)
+	var res *RebuildResult
+	err := ix.withLease(ctx, p, func(ctx context.Context) error {
+		var err error
+		res, err = ix.publishRebuild(ctx, p, units)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = lease.Release(context.WithoutCancel(ctx)) }()
-	cur, err = ix.Reader.Index(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	res.OldHash = cur.Hash
-	if res.Changed, err = ix.publish(ctx, p, cur, blob, entries); err != nil {
 		return nil, err
 	}
 	if res.Changed && ix.Notify != nil {
@@ -104,6 +78,57 @@ func (ix *Indexer) Rebuild(ctx context.Context, p buildrepo.Prpa, units []string
 		}
 	}
 	return res, nil
+}
+
+// publishRebuild computes the rebuilt index under the lease and moves the
+// pointer from the index it was computed against; when an integration got in
+// between, the rebuild is computed again on top of the new current index.
+func (ix *Indexer) publishRebuild(ctx context.Context, p buildrepo.Prpa, units []string) (*RebuildResult, error) {
+	var res *RebuildResult
+	_, err := ix.retryMoved(p, func() (bool, error) {
+		r, cur, blob, entries, err := ix.computeRebuild(ctx, p, units)
+		if err != nil {
+			return false, err
+		}
+		res = r
+		res.Changed, err = ix.publish(ctx, p, cur, blob, entries)
+		return res.Changed, err
+	})
+	return res, err
+}
+
+// computeRebuild rebuilds the index of p from the bininfo.json of units and
+// carries over the kept units of the current index, which it returns along
+// with the new blob and entries.
+func (ix *Indexer) computeRebuild(ctx context.Context, p buildrepo.Prpa, units []string) (*RebuildResult, *buildrepo.Index, []byte, []buildrepo.Entry, error) {
+	cur, err := ix.Reader.Index(ctx, p)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	bins, entries, err := ix.collectUnits(ctx, p, units)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	kbins, kentries, kept, err := ix.collectKept(ctx, cur.Entries, units)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	bins, entries = append(bins, kbins...), append(entries, kentries...)
+	blob, err := solv.BuildUnitSolv(p.Arch, bins)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("index %s: %w", p, err)
+	}
+	raw, err := buildrepo.EncodeEntries(entries)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	res := &RebuildResult{
+		Prpa: p.String(), Units: len(units) + len(kept), Binaries: len(entries),
+		SolvBytes: len(blob), EntriesBytes: len(raw), NewHash: buildrepo.ContentHash(blob, raw),
+		OldHash: cur.Hash, KeptUnits: kept,
+	}
+	res.Changed = res.NewHash != res.OldHash
+	return res, cur, blob, entries, nil
 }
 
 // collectKept returns the binaries and entries of the units in cur that are

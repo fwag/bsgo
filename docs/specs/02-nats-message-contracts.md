@@ -586,7 +586,7 @@ buckets. Keys are the unpadded base64url encoding of the prpa string
 | Bucket | Content | Lifetime |
 |--------|---------|----------|
 | `bsgo-checker-dirty` | `{"prpa","first","last"}` (unix nanoseconds of the first and the latest mark). Written by package, project config, repo-changed and job-finished events and by the periodic resync. | Until a pass consumed it; `Clear` is a compare-and-delete on the revision, so a mark refreshed during a pass survives. |
-| `bsgo-checker-leases` | Owner id of the replica that checks the prpa (key `<prpa>`), or writes its index (key `index/<prpa>`). | Bucket TTL (30 s), renewed every 10 s while the pass runs. |
+| `bsgo-checker-leases` | Owner id of the replica that checks the prpa (key `<prpa>`), or writes its index (key `index/<prpa>`). | Bucket TTL (30 s), renewed every 10 s while the pass or the index write runs; a writer that loses the lease cancels its work. The lease is an efficiency measure only: the index pointer swap is fenced on the content hash (see `build_repo_index`), so a writer whose lease expired recomputes instead of overwriting. |
 
 A replica processes a dirty prpa only when its mark is older than the debounce
 interval (or the first mark is older than ten intervals) and it holds the lease.

@@ -139,35 +139,10 @@ func (c *Collector) configureRefs(opts Options) {
 
 // keepLease renews the lease until stopped; losing it cancels the run.
 func (c *Collector) keepLease(ctx context.Context, lease coord.Lease, cancel context.CancelFunc) (stop func()) {
-	every := c.RenewEvery
-	if every <= 0 {
-		every = 10 * time.Second
-	}
-	done := make(chan struct{})
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		t := time.NewTicker(every)
-		defer t.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if err := lease.Renew(ctx); err != nil {
-					c.logf("[GC] lease lost, aborting: %v", err)
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	return func() {
-		close(done)
-		<-finished
-	}
+	return coord.KeepLease(ctx, lease, c.RenewEvery, func(err error) {
+		c.logf("[GC] lease lost, aborting: %v", err)
+		cancel()
+	})
 }
 
 func (c *Collector) run(ctx context.Context, prefixes []string, opts Options, dryRun bool) ([]Result, error) {

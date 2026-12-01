@@ -139,7 +139,13 @@ finishes:
 3. add its new binaries from the job's `bininfo.json` (name, version, provides,
    requires, files, sha256);
 4. write the result as a new content-addressed object in S3, then switch the
-   pointer in `build_repo_index`.
+   pointer in `build_repo_index`. The switch is a compare-and-swap on the
+   content hash that was read (`SwapBuildRepoIndex`: `UPDATE ... WHERE
+   content_hash = <read hash>`, or `INSERT ... ON CONFLICT DO NOTHING` for the
+   first index). If another writer moved the pointer meanwhile, the writer
+   re-reads the index and recomputes (at most 5 attempts), so no unit is lost
+   even when the `index/<prpa>` lease expired during a slow write. The lease
+   is renewed while a write runs and only avoids wasted work.
 
 A build only touches its own binaries; the index is never rebuilt from all RPMs.
 Without `bsgo:unit`, step 2 would not know which entries to drop.

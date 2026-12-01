@@ -26,7 +26,7 @@ import (
 // Pointers is the pointer table; storage.Store satisfies it.
 type Pointers interface {
 	GetBuildRepoIndex(ctx context.Context, project, repo, arch string) (*storage.BuildRepoIndex, error)
-	SaveBuildRepoIndex(ctx context.Context, idx *storage.BuildRepoIndex) error
+	SwapBuildRepoIndex(ctx context.Context, idx *storage.BuildRepoIndex, prevHash string) (bool, error)
 }
 
 // Notifier announces that the binaries of a prpa changed.
@@ -65,7 +65,18 @@ type Indexer struct {
 	Exports ExportSource
 	// Sleep waits between lease attempts; nil means time.Sleep.
 	Sleep func(time.Duration)
+	// RenewEvery is the lease renewal interval while a writer works; zero
+	// means coord.DefaultRenewEvery.
+	RenewEvery time.Duration
 }
+
+// maxSwapAttempts bounds how often a writer recomputes its index after the
+// pointer moved under it.
+const maxSwapAttempts = 5
+
+// errIndexMoved reports that the pointer changed between reading the index
+// and publishing the new one.
+var errIndexMoved = errors.New("index pointer moved")
 
 // leaseAttempts and leaseWait bound how long Integrate waits for the writer
 // lease of a prpa.
@@ -152,14 +163,43 @@ func (ix *Indexer) route(ctx context.Context, f Finished, infos []bininfo.BinInf
 }
 
 // integrateUnit replaces the entries of unit in the index of p and announces
-// the change.
+// the change. The lease only keeps writers from wasting work: the pointer
+// swap is fenced on the index that was read, so a writer that lost the lease
+// recomputes instead of overwriting.
 func (ix *Indexer) integrateUnit(ctx context.Context, p buildrepo.Prpa, unit string, infos []bininfo.BinInfo, keys map[string]string) (bool, error) {
-	lease, err := ix.lease(ctx, p)
-	if err != nil {
+	var changed bool
+	err := ix.withLease(ctx, p, func(ctx context.Context) error {
+		var err error
+		changed, err = ix.retryMoved(p, func() (bool, error) {
+			return ix.integrateOnce(ctx, p, unit, infos, keys)
+		})
+		return err
+	})
+	if err != nil || !changed {
 		return false, err
 	}
-	defer func() { _ = lease.Release(context.WithoutCancel(ctx)) }()
+	if ix.Notify != nil {
+		if err := ix.Notify.RepoChanged(ctx, p); err != nil {
+			return true, fmt.Errorf("announce %s: %w", p, err)
+		}
+	}
+	return true, nil
+}
 
+// retryMoved runs attempt until it does not fail with errIndexMoved, at most
+// maxSwapAttempts times.
+func (ix *Indexer) retryMoved(p buildrepo.Prpa, attempt func() (bool, error)) (bool, error) {
+	for range maxSwapAttempts {
+		changed, err := attempt()
+		if !errors.Is(err, errIndexMoved) {
+			return changed, err
+		}
+	}
+	return false, fmt.Errorf("index of %s keeps changing under the writer", p)
+}
+
+// integrateOnce reads the current index, replaces unit and publishes.
+func (ix *Indexer) integrateOnce(ctx context.Context, p buildrepo.Prpa, unit string, infos []bininfo.BinInfo, keys map[string]string) (bool, error) {
 	cur, err := ix.Reader.Index(ctx, p)
 	if err != nil {
 		return false, err
@@ -173,16 +213,24 @@ func (ix *Indexer) integrateUnit(ctx context.Context, p buildrepo.Prpa, unit str
 	if err != nil {
 		return false, fmt.Errorf("index %s: %w", p, err)
 	}
-	changed, err := ix.publish(ctx, p, cur, blob, entries)
-	if err != nil || !changed {
-		return false, err
+	return ix.publish(ctx, p, cur, blob, entries)
+}
+
+// withLease runs fn holding the writer lease of p. The lease is renewed while
+// fn runs; when it is lost the context of fn is cancelled.
+func (ix *Indexer) withLease(ctx context.Context, p buildrepo.Prpa, fn func(context.Context) error) error {
+	lease, err := ix.lease(ctx, p)
+	if err != nil {
+		return err
 	}
-	if ix.Notify != nil {
-		if err := ix.Notify.RepoChanged(ctx, p); err != nil {
-			return true, fmt.Errorf("announce %s: %w", p, err)
-		}
-	}
-	return true, nil
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := coord.KeepLease(runCtx, lease, ix.RenewEvery, func(error) { cancel() })
+	defer func() {
+		stop()
+		_ = lease.Release(context.WithoutCancel(ctx))
+	}()
+	return fn(runCtx)
 }
 
 func (ix *Indexer) lease(ctx context.Context, p buildrepo.Prpa) (coord.Lease, error) {
@@ -291,8 +339,9 @@ func sameEntries(a, b []buildrepo.Entry) bool {
 	return true
 }
 
-// publish writes the index for blob and entries and moves the pointer;
-// unchanged content is not written.
+// publish writes the index for blob and entries and moves the pointer from
+// cur to it; unchanged content is not written. It returns errIndexMoved when
+// the pointer no longer points at cur.
 func (ix *Indexer) publish(ctx context.Context, p buildrepo.Prpa, cur *buildrepo.Index, blob []byte, entries []buildrepo.Entry) (bool, error) {
 	raw, err := buildrepo.EncodeEntries(entries)
 	if err != nil {
@@ -313,8 +362,12 @@ func (ix *Indexer) publish(ctx context.Context, p buildrepo.Prpa, cur *buildrepo
 		Project: p.Project, Repo: p.Repo, Arch: p.Arch,
 		ContentHash: hash, SolvKey: solvKey, EntriesKey: entriesKey,
 	}
-	if err := ix.Pointers.SaveBuildRepoIndex(ctx, ptr); err != nil {
+	swapped, err := ix.Pointers.SwapBuildRepoIndex(ctx, ptr, cur.Hash)
+	if err != nil {
 		return false, err
+	}
+	if !swapped {
+		return false, errIndexMoved
 	}
 	return true, nil
 }

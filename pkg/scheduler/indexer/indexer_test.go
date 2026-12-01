@@ -17,9 +17,14 @@ import (
 	"github.com/openSUSE/bsgo/pkg/storage"
 )
 
-type recorder struct{ prpas []buildrepo.Prpa }
+type recorder struct {
+	mu    sync.Mutex
+	prpas []buildrepo.Prpa
+}
 
 func (r *recorder) RepoChanged(_ context.Context, p buildrepo.Prpa) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.prpas = append(r.prpas, p)
 	return nil
 }
