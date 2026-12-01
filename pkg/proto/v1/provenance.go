@@ -67,8 +67,8 @@ func ComputeSHA256(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// GenerateSLSAProvenance creates an in-toto v1.0 statement containing a SLSA 1.2 build provenance predicate.
-func GenerateSLSAProvenance(job *BuildJob, artifacts []ChrootRPM, builderID string, startedOn, finishedOn time.Time) *InTotoStatement {
+// subjectsOf lists the artifacts as in-toto subjects.
+func subjectsOf(artifacts []ChrootRPM) []SubjectArtifact {
 	var subjects []SubjectArtifact
 	for _, art := range artifacts {
 		digest := art.SHA256
@@ -82,6 +82,12 @@ func GenerateSLSAProvenance(job *BuildJob, artifacts []ChrootRPM, builderID stri
 			},
 		})
 	}
+	return subjects
+}
+
+// GenerateSLSAProvenance creates an in-toto v1.0 statement containing a SLSA 1.2 build provenance predicate.
+func GenerateSLSAProvenance(job *BuildJob, artifacts []ChrootRPM, builderID string, startedOn, finishedOn time.Time) *InTotoStatement {
+	subjects := subjectsOf(artifacts)
 
 	var resolvedDeps []ResolvedDependency
 	for _, dep := range job.ChrootRPMs {

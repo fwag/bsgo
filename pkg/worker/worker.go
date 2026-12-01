@@ -456,6 +456,9 @@ func (w *WorkerDaemon) publishStatusUpdate(job *v1.BuildJob, phase string, exitC
 	} else if phase == "ABORTED" {
 		status["reason"] = "aborted by control message or worker shutdown"
 	}
+	if phase == "SUCCEEDED" && job.Followup != nil {
+		status["followup_step"] = job.Followup.Step
+	}
 	if res != nil {
 		status["artifacts"] = res.Artifacts
 		status["total_seconds"] = res.TotalSeconds

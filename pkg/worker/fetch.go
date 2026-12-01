@@ -409,7 +409,14 @@ func (s *ProcessSandbox) downloadBdep(ctx context.Context, b v1.Bdep, cached str
 		return err
 	}
 	defer rc.Close()
-	dir := filepath.Dir(cached)
+	return streamVerified(rc, cached, b.SHA256, b.Size, 0o400)
+}
+
+// streamVerified streams r into a temporary file next to dest, checks the
+// size (when wantSize > 0) and the sha256, and only then moves the file to
+// dest with the given mode. Nothing is read into memory.
+func streamVerified(r io.Reader, dest, wantSHA string, wantSize int64, mode os.FileMode) error {
+	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
@@ -419,21 +426,21 @@ func (s *ProcessSandbox) downloadBdep(ctx context.Context, b v1.Bdep, cached str
 	}
 	defer os.Remove(tmp.Name())
 	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(tmp, h), rc)
+	n, copyErr := io.Copy(io.MultiWriter(tmp, h), r)
 	if closeErr := tmp.Close(); copyErr == nil {
 		copyErr = closeErr
 	}
 	if copyErr != nil {
 		return fmt.Errorf("downloading: %w", copyErr)
 	}
-	if b.Size > 0 && n != b.Size {
-		return fmt.Errorf("size mismatch: expected %d bytes, got %d", b.Size, n)
+	if wantSize > 0 && n != wantSize {
+		return fmt.Errorf("size mismatch: expected %d bytes, got %d", wantSize, n)
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, b.SHA256) {
-		return fmt.Errorf("sha256 mismatch: expected %s, got %s", b.SHA256, got)
+	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, wantSHA) {
+		return fmt.Errorf("sha256 mismatch: expected %s, got %s", wantSHA, got)
 	}
-	if err := os.Chmod(tmp.Name(), 0o400); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), cached)
+	return os.Rename(tmp.Name(), dest)
 }

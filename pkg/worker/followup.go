@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -185,9 +184,4 @@ func stageBuildJob(job *v1.BuildJob, pkgDir string) (v1.ChrootRPM, error) {
 		return v1.ChrootRPM{}, err
 	}
 	return v1.ChrootRPM{Filename: buildJobName, SHA256: v1.ComputeSHA256(data), SizeBytes: int64(len(data))}, nil
-}
-
-// provenanceFor returns the SLSA statement of the results of a job.
-func (s *ProcessSandbox) provenanceFor(_ context.Context, job *v1.BuildJob, artifacts []v1.ChrootRPM, start time.Time) (*v1.InTotoStatement, error) {
-	return v1.GenerateSLSAProvenance(job, artifacts, "bsgo-worker", start, time.Now()), nil
 }

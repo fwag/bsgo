@@ -58,6 +58,9 @@ func (s *ProcessSandbox) setupKVMSources(ctx context.Context, job *v1.BuildJob, 
 		return "", "", err
 	}
 
+	if job.Followup != nil {
+		return s.setupFollowupSources(ctx, job, sourcesDir, w)
+	}
 	if job.Source.GitURL != "" {
 		specFile, commit, err = checkoutGitSources(ctx, job, sourcesDir, w)
 		if err != nil {

@@ -29,6 +29,17 @@ func kvmArtifactPatterns(buildRoot string) []string {
 	}
 }
 
+// artifactPatternsFor lists where the RPMs of job are. Jobs of the signing
+// flow also look in OTHER: pesign-repackage leaves its debuginfo, debugsource
+// and -32bit RPMs there.
+func artifactPatternsFor(buildRoot string, job *v1.BuildJob) []string {
+	patterns := kvmArtifactPatterns(buildRoot)
+	if job.Followup != nil || collectsOther(job) {
+		patterns = append(patterns, filepath.Join(buildRoot, otherDir, "*.rpm"))
+	}
+	return patterns
+}
+
 // artifactPrefix is the S3 prefix of one build's results:
 // artifacts/<project>/<target>/<arch>/<package[:flavor]>/.
 func artifactPrefix(job *v1.BuildJob, target, arch string) string {
@@ -48,13 +59,8 @@ func (s *ProcessSandbox) collectKVMArtifacts(ctx context.Context, buildRoot, job
 		return &ExecutionResult{ExitCode: 1}, err
 	}
 
-	patterns := kvmArtifactPatterns(buildRoot)
-	if job.Followup != nil || collectsOther(job) {
-		// pesign-repackage leaves debuginfo, debugsource and -32bit RPMs here.
-		patterns = append(patterns, filepath.Join(buildRoot, otherDir, "*.rpm"))
-	}
 	var artifacts []v1.ChrootRPM
-	for _, p := range patterns {
+	for _, p := range artifactPatternsFor(buildRoot, job) {
 		arts := collectRPMsFromPattern(p, pkgDir, job.Project, job.Package, "extracted KVM artifact", w)
 		artifacts = append(artifacts, arts...)
 	}
