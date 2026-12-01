@@ -25,6 +25,8 @@ func newPackageCmd(store storage.Store, opts *OutputOptions) *cobra.Command {
 	cmd.AddCommand(newPackageSetResourcesCmd(store, opts))
 	cmd.AddCommand(newPackageTriggerCmd(store, opts))
 	cmd.AddCommand(newPackageWhyCmd(store, opts))
+	cmd.AddCommand(newPackageBuildlogCmd(store, opts))
+	cmd.AddCommand(newPackageBuildinfoCmd(store, opts))
 	return cmd
 }
 
