@@ -50,6 +50,17 @@ func (s *LogServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The worker archives the log when the job ends, so an archived log means
+	// the job is finished: replay it and end the response. Only a job without
+	// an archived log can still be running, and only then (follow=1) does the
+	// response stay open for the live stream.
+	archived := s.openArchivedLog(r.Context(), jobID)
+	follow := r.URL.Query().Get("follow") == "1"
+	if archived == nil && !follow {
+		http.Error(w, "no stored log for job "+jobID+": it is still running or its log was not archived; follow it live with follow=1", http.StatusNotFound)
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -57,7 +68,11 @@ func (s *LogServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	s.replayArchivedLogs(r.Context(), jobID, w, flusher)
+	if archived != nil {
+		defer archived.Close()
+		replayLog(archived, w, flusher)
+		return
+	}
 	s.streamLiveLogs(r.Context(), jobID, w, flusher)
 }
 
@@ -75,30 +90,30 @@ func parseJobIDFromPath(path string) string {
 	return ""
 }
 
-func (s *LogServer) replayArchivedLogs(ctx context.Context, jobID string, w io.Writer, flusher http.Flusher) {
+// openArchivedLog returns the archived log of the job, or nil when there is
+// none.
+func (s *LogServer) openArchivedLog(ctx context.Context, jobID string) io.ReadCloser {
 	if s.storage == nil {
-		return
+		return nil
 	}
-
-	candidates := []string{
+	for _, p := range []string{
 		fmt.Sprintf("jobs/%s/build.log", jobID),
 		fmt.Sprintf("logs/%s.log", jobID),
-	}
-
-	for _, p := range candidates {
-		rc, _, _, err := s.storage.GetRepoFile(ctx, p)
-		if err != nil {
-			continue
+	} {
+		if rc, _, _, err := s.storage.GetRepoFile(ctx, p); err == nil {
+			return rc
 		}
-		defer rc.Close()
-
-		scanner := bufio.NewScanner(rc)
-		for scanner.Scan() {
-			fmt.Fprintf(w, "data: %s\n\n", scanner.Text())
-			flusher.Flush()
-		}
-		return
 	}
+	return nil
+}
+
+func replayLog(rc io.Reader, w io.Writer, flusher http.Flusher) {
+	scanner := bufio.NewScanner(rc)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		fmt.Fprintf(w, "data: %s\n\n", scanner.Text())
+	}
+	flusher.Flush()
 }
 
 func (s *LogServer) streamLiveLogs(ctx context.Context, jobID string, w io.Writer, flusher http.Flusher) {

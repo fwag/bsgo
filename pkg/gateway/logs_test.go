@@ -63,7 +63,7 @@ func TestLogServerLiveSSEStreaming(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/jobs/job-stream-01/logs", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/jobs/job-stream-01/logs?follow=1", nil)
 	if err != nil {
 		t.Fatalf("failed creating request: %v", err)
 	}
@@ -152,5 +152,54 @@ func TestLogServerArchivedLogReplay(t *testing.T) {
 	}
 	if received[0] != "archived line A" || received[1] != "archived line B" {
 		t.Errorf("unexpected archived lines: %v", received)
+	}
+}
+
+// A finished job must return the stored log and end the response even though
+// NATS is connected: the old server kept the stream open forever.
+func TestLogServerFinishedJobEndsResponse(t *testing.T) {
+	_, natsURL := runEmbeddedNATSForLogs(t)
+	nc, err := nats.Connect(natsURL)
+	if err != nil {
+		t.Fatalf("failed connecting to nats: %v", err)
+	}
+	defer nc.Close()
+	storage := &mockLogStorage{files: map[string][]byte{
+		"jobs/job-done-01/build.log": []byte("one\ntwo\n"),
+	}}
+	ts := httptest.NewServer(gateway.NewLogServer(nc, storage))
+	defer ts.Close()
+
+	for _, query := range []string{"", "?follow=1"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/jobs/job-done-01/logs"+query, nil)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("request %q: %v", query, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		cancel()
+		if err != nil {
+			t.Fatalf("request %q did not end: %v", query, err)
+		}
+		if want := "data: one\n\ndata: two\n\n"; string(body) != want {
+			t.Errorf("request %q: body %q, want %q", query, body, want)
+		}
+	}
+}
+
+func TestLogServerUnarchivedWithoutFollowIsNotFound(t *testing.T) {
+	ts := httptest.NewServer(gateway.NewLogServer(nil, &mockLogStorage{files: map[string][]byte{}}))
+	defer ts.Close()
+
+	resp, err := ts.Client().Get(ts.URL + "/api/v1/jobs/job-running-01/logs")
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d, want 404", resp.StatusCode)
 	}
 }

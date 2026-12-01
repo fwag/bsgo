@@ -149,6 +149,9 @@ func (s *ProcessSandbox) Execute(ctx context.Context, job *v1.BuildJob, logWrite
 		return nil, fmt.Errorf("failed to create log file: %w", err)
 	}
 	defer logFile.Close()
+	// Registered after the close so that it runs first, while the log is
+	// complete: every outcome, failed builds included, keeps its log.
+	defer s.archiveJobRecord(ctx, job, jobDir)
 
 	multiWriter := io.MultiWriter(logWriter, logFile)
 	start := time.Now()
