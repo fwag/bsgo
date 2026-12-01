@@ -257,10 +257,34 @@ resources:
 | `build.architectures.include` | list[str] | No | Whitelist of architectures to build. |
 | `build.architectures.exclude` | list[str] | No | Blacklist of architectures to skip (e.g. `[s390x]`). |
 | `build.constraints.sandbox` | string | No | Sandbox the job needs, overriding what OBS constraints derive: space separated names (`kvm`, `nspawn`, `chroot`, `secure`; a leading `!` excludes, e.g. `secure !chroot`), or `none` to drop the constraint. See below. |
+| `patchinfo.tree` | string | Patchinfo only | Git tree id of the patchinfo directory, the source identity of the unit (OBS srcmd5): a changed `_patchinfo` is a new tree and builds again. See below. |
+| `patchinfo.path` | string | Patchinfo only | Directory of the patchinfo in the project git (`source.git`). |
+| `patchinfo.xml` | string | Patchinfo only | Verbatim `_patchinfo` file. |
 | `resources.memory` | string | No | Memory limit for worker VM (e.g. `16Gi`, default `4Gi`). |
 | `resources.vcpus` | int | No | CPU cores allocated to worker VM (default `2`). |
 | `resources.disk` | string | No | Root/swap disk size allocated to worker VM (default `20Gi`). |
 | `resources.timeout` | string | No | Max execution time before killing worker (default `2h`). |
+
+### Patchinfo Packages (plan 08)
+
+A package with a `patchinfo:` block is an OBS patchinfo: it has no recipe, no pinned commit and no worker job. `source.git` is the project repository, `source.commit` must be empty (a manifest with both is rejected), `build.enabled` works as for any package.
+
+```yaml
+schema_version: v1
+package:
+  name: patchinfo.20251006123844251143.90520734224245
+source:
+  git: https://src.opensuse.org/products/SLFO.git
+build:
+  enabled: true
+patchinfo:
+  tree: 1459d184061a9a8ee6548255e452abe59913e3750bb1e1177e8d02a94a445286
+  path: patchinfo.20251006123844251143.90520734224245
+  xml: |
+    <patchinfo incident="158"> ... </patchinfo>
+```
+
+`tree`, `path` and `xml` are required together. The XML is parsed with the BSXML `$patchinfo` schema and verified like OBS `verify_patchinfo` at check time (unknown elements, an invalid category, a bad `name` or `releasetarget` make the unit `broken` with `bad patchinfo: ...`). The unit kind is derived from the block: the scheduler decides patchinfo units after all other units of a prpa and builds them itself (see spec 03, section 3.9). A project import (`import-obs-git`) never creates patchinfo packages; `bsgo patchinfo add` does, one directory at a time.
 
 ### Build Constraints (OBS compatible)
 

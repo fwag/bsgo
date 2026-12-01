@@ -45,6 +45,10 @@ bsgo
 │   ├── buildinfo <project/package>     What the last job was built with (osc buildinfo)
 │   ├── trigger <project/package>       Force a rebuild (--commit <sha>, --priority high|med|low)
 │   └── set-resources <project/package> Update worker VM limits (API-assisted Git commit)
+├── patchinfo
+│   ├── add <project> <dir>             Add one patchinfo directory of a project git (--repo, --ref, --yes | --dry-run)
+│   ├── list <project>                  Patchinfos with incident, category, rating and build states
+│   └── show <project> <name>           Parsed patchinfo, states and the rendered updateinfo.xml
 ├── admin
 │   └── rsasign-allow [<project> <package>]  Show the rsasign allow-list, or check one unit
 ├── build
@@ -230,6 +234,22 @@ At the end of every job, failed ones included, the worker uploads `build.log` an
 `package buildlog` is `osc buildlog <project> <package> <repository> <arch>`: it takes the `job_id` of the unit from `package_build_state` (for `--repo` and `--arch`, which may be omitted when the unit is built in one place; several candidates are an error listing them), or `--job`. A unit whose state is `dispatching`, `building` or `signing` is followed live. `--last-lines N` (`osc buildlog -l N`) prints the tail of a stored log and cannot be combined with `--follow`.
 
 `package buildinfo` is `osc buildinfo` for the job that ran: job id, git URL, commit, recipe, versrel, release, meta, SHA-256 of the build config, resources and the ordered `bdeps` (`nevra`, `origin` as `repo:<s3 key>` or `url:<bootstrap URL>`, `sha256`, and the flags preinstall, vminstall, runscripts, noinstall, installonly). It reads `jobs/<job-id>/_buildjob.json` from the object store (`S3_ENDPOINT`, `S3_BUCKET`). A job from before the worker stored the record has none; the command says so and suggests a rebuild (`package trigger`). `--json` is one deterministic document without ANSI escapes: `{"project","package","flavor","repo","arch","job_id","state","git_url","branch","source_commit","recipe","versrel","release","meta","config_sha256","disturl","archpath","build_type","build_engine","followup","created_at","resources","bdeps":[...]}`.
+
+### 3.9 Patchinfos (`bsgo patchinfo add` / `list` / `show`, plan 08)
+
+```bash
+bsgo patchinfo add <project> <dir> --repo <git-dir> --ref <ref> [--git-url <url>] [--branch <b>] (--yes | --dry-run) [--json]
+bsgo patchinfo list <project> [--repo r] [--arch a] [--state s] [--json]
+bsgo patchinfo show <project> <name> [--repo r] [--arch a] [--json]
+```
+
+`add` reads one top-level directory of the project git with git plumbing (`rev-parse <ref>:<dir>`, `ls-tree`, `show`), parses and verifies its `_patchinfo` (a directory with files other than `_patchinfo` and `_scmsync.obsinfo`, or a bad patchinfo, is refused) and upserts one package manifest with the verbatim XML and the tree id (spec 01, section 2). The project manifest is not touched, so the dependencies added by an earlier import stay, and a later `project apply` of an import directory does not remove the package. `--git-url` defaults to the origin remote of `--repo`. Requires `--yes` unless `--dry-run`; `--json` prints `{"project","package","tree","git","incident","category","packages","dry_run"}`.
+
+The checker decides a patchinfo unit after all other units, in OBS order (`BSSched::BuildJob::Patchinfo::check`): `broken` for a bad or stopped patchinfo, a missing category, `ptf`, a `releasetarget`, no `seperate_build_arch` (not supported yet) or a listed package that does not exist (`missing packages: ...`); the unit is `done` when its last build used the current tree (a rebuilt listed package never rebuilds it); `blocked` while a listed package is not succeeded (`blocked: <pkg> (<state>)`, visible with `package why`); `excluded` when every listed package is excluded (`no package enabled`); `broken` (`no binaries found`) when nothing can be copied. Otherwise the server builds it, without a worker, and the row becomes `succeeded` (a build error leaves it `blocked` and is retried). The build freezes the binaries of the listed packages (copies in the artifact store below `artifacts/<project>/<repo>/<arch>/<patchinfo>/`, together with `bininfo.json`, `snapshot.json`, `updateinfo.xml` and `build.log`); a listed package already in the previous snapshot keeps its frozen binaries, a newly listed one takes its current ones. The patchinfo's `bininfo.json` never enters the build repository index (`admin buildrepo rebuild` skips patchinfo units). `bsgo package trigger` forces a rebuild.
+
+The publisher adds the frozen binaries of every succeeded patchinfo to the repository and merges the `updateinfo.xml` of all of them into `repodata/updateinfo.xml` (registered in `repomd.xml`), without the OBS internal fields. The repository state hash covers the updateinfo, so a changed patchinfo republishes. The update follows OBS: `id` is the incident number (or `<project>::<package>` when unnumbered), `from` the packager, `type` the category, `title` the summary, `severity` the rating, `release` the project name with `:`/`_` replaced by spaces ("SUSE SLFO 1.2"), `issued` the build time, references from the issue trackers (`cve` and `bnc` use the SUSE URLs; unknown trackers are dropped).
+
+`list --json` is an array (never null) ordered by name of `{"name","incident","category","rating","summary","packages","tree","error"?,"states":[{"repo","arch","state","details"?}]}`; `--state` keeps the patchinfos that have such a state. `show --json` adds `description`, `issues` and `updateinfo_xml` (empty until the patchinfo succeeded; read from the artifact store with `S3_ENDPOINT`/`S3_BUCKET`, several succeeded repositories or architectures need `--repo` and `--arch`).
 
 ---
 

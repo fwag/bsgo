@@ -1,6 +1,21 @@
 # Plan: OBS-faithful patchinfo builds and updateinfo publishing
 
-Status: proposed; waiting on the human for §6 (D1-D10)
+Status: test slice implemented for ONE patchinfo (incident 158, open-vm-tools),
+not deployed; the rest of the plan is still proposed (waiting on the human for
+§6). Decided for the slice: D1 (a), D3 (a) frozen binaries, D4 (b) inline in
+the checker, D5 (a) `issued` = build time, D9 yes, D10 no numbering. Done:
+`pkg/patchinfo` (Parse/Verify, `Check`, `Plan`/snapshot, `Update`/`Render`,
+`builder` subpackage = §5.5 without D2 checksums, provenance and failed-build
+logs), `pkg/updateinfo` (schema, `ForPublish`), manifest `patchinfo:` block,
+`bsgo patchinfo add|list|show` (single directory import instead of the
+importer scan §5.3, no `--no-patchinfo`, no `build.enabled` override),
+checker unit kind (§5.4: `seperate_build_arch`/local only), publisher
+(`PatchinfoEnrichment`, frozen binaries as candidates, state hash covers the
+updateinfo), GC metadata files, `v1.Advisory` and the old publisher XML types
+removed. Not done: `issue-trackers.yaml` and `--updateinfo-from-overwrite`
+(built-in SUSE defaults in `patchinfo.DefaultTrackers`, W0 oracle still
+needed), `embargo_date` file, `patchinfo render`, i586/`patchinfo.ga` handling
+(D6), bounded parallel builds, spec 02.
 Audience: implementation agents (Sonnet) + human reviewer
 Depends on: plan 01 (checker, build repository, publisher), plan 03 (artifact
 GC), plan 05 (rebuild local).
