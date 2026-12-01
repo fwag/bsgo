@@ -159,7 +159,7 @@ func (p *Publisher) Publish(ctx context.Context, prpa buildrepo.Prpa) (*Result, 
 	if err := p.setState(ctx, prpa, storage.RepoPublishing, "", pl.hash); err != nil {
 		return nil, err
 	}
-	res, err := p.execute(ctx, prpa, pl.pol, pl.sel)
+	res, err := p.execute(ctx, prpa, pl.pol, pl.sel, pl.enr)
 	if err != nil {
 		return nil, errors.Join(err, p.setState(ctx, prpa, storage.RepoFinished, "publish failed: "+err.Error(), pl.hash))
 	}
@@ -187,8 +187,11 @@ type publishPlan struct {
 	conflicts []NameConflict
 	// skipped is the reason when there is nothing to do.
 	skipped string
-	// hash is the content hash of the build repository index being published.
+	// hash is the state hash being published: the content hash of the build
+	// repository index combined with the digest of the updateinfo.
 	hash string
+	// enr is the metadata enrichment of the prpa.
+	enr Enrichment
 }
 
 const skipPublishingDisabled = "publishing disabled"
@@ -213,7 +216,11 @@ func (p *Publisher) plan(ctx context.Context, prpa buildrepo.Prpa) (*publishPlan
 	if idx.Hash == "" {
 		return &publishPlan{pol: pol, skipped: "build repository is empty"}, nil
 	}
-	cands, err := p.candidates(ctx, prpa, idx, pol.Debuginfo)
+	enr, err := p.enrichment(ctx, prpa)
+	if err != nil {
+		return nil, err
+	}
+	cands, err := p.candidates(ctx, prpa, idx, pol.Debuginfo, enr.Patchinfos)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +228,19 @@ func (p *Publisher) plan(ctx context.Context, prpa buildrepo.Prpa) (*publishPlan
 	if err != nil {
 		return nil, fmt.Errorf("selecting binaries of %s: %w", prpa, err)
 	}
-	return &publishPlan{pol: pol, sel: sel, conflicts: conflicts, hash: idx.Hash}, nil
+	return &publishPlan{pol: pol, sel: sel, conflicts: conflicts, hash: buildrepo.StateHash(idx.Hash, enr.StateDigest), enr: enr}, nil
+}
+
+// enrichment loads the optional metadata enrichment of prpa.
+func (p *Publisher) enrichment(ctx context.Context, prpa buildrepo.Prpa) (Enrichment, error) {
+	if p.Enrich == nil {
+		return Enrichment{}, nil
+	}
+	enr, err := p.Enrich(ctx, prpa)
+	if err != nil {
+		return Enrichment{}, fmt.Errorf("loading metadata enrichment: %w", err)
+	}
+	return enr, nil
 }
 
 // setState records the repository state of prpa; it does nothing without a
@@ -250,7 +269,7 @@ func (p *Publisher) noteSkipped(ctx context.Context, prpa buildrepo.Prpa, reason
 
 // execute publishes the selection in a temp dir that is removed afterwards,
 // whatever the outcome.
-func (p *Publisher) execute(ctx context.Context, prpa buildrepo.Prpa, pol Policy, sel Selection) (res *Result, err error) {
+func (p *Publisher) execute(ctx context.Context, prpa buildrepo.Prpa, pol Policy, sel Selection, enr Enrichment) (res *Result, err error) {
 	tmp, err := os.MkdirTemp(p.TempRoot, "bsgo-publish-")
 	if err != nil {
 		return nil, fmt.Errorf("creating publish temp dir: %w", err)
@@ -266,7 +285,7 @@ func (p *Publisher) execute(ctx context.Context, prpa buildrepo.Prpa, pol Policy
 		subs = append(subs, SubRepoDebug)
 	}
 	for _, sr := range subs {
-		srRes, err := p.publishSubRepo(ctx, tmp, prpa, sr, sel[sr])
+		srRes, err := p.publishSubRepo(ctx, tmp, prpa, sr, sel[sr], enr)
 		if err != nil {
 			return nil, fmt.Errorf("publishing %s of %s: %w", sr, prpa, err)
 		}
@@ -280,11 +299,20 @@ func (p *Publisher) execute(ctx context.Context, prpa buildrepo.Prpa, pol Policy
 // packages are not part of it (they are no build dependencies), so with
 // debuginfo enabled they are read from the bininfo.json of each unit that
 // the index knows.
-func (p *Publisher) candidates(ctx context.Context, prpa buildrepo.Prpa, idx *buildrepo.Index, debug bool) ([]Binary, error) {
+//
+// patchinfos are the succeeded patchinfo units: their frozen binaries are
+// candidates as well (OBS links them into :repo next to the current ones); the
+// selection drops the classes the policy does not publish.
+func (p *Publisher) candidates(ctx context.Context, prpa buildrepo.Prpa, idx *buildrepo.Index, debug bool, patchinfos []string) ([]Binary, error) {
 	cands := make([]Binary, 0, len(idx.Entries))
 	for _, e := range idx.Entries {
 		cands = append(cands, Binary{BinInfo: e.Info(), Source: e.Key})
 	}
+	frozen, err := p.unitBinaries(ctx, prpa, patchinfos, func(bininfo.BinInfo) bool { return true })
+	if err != nil {
+		return nil, err
+	}
+	cands = append(cands, frozen...)
 	if !debug {
 		return cands, nil
 	}
@@ -295,6 +323,17 @@ func (p *Publisher) candidates(ctx context.Context, prpa buildrepo.Prpa, idx *bu
 		}
 	}
 	sort.Strings(units)
+	debugBins, err := p.unitBinaries(ctx, prpa, units, func(b bininfo.BinInfo) bool { return classifyBinary(b) == SubRepoDebug })
+	if err != nil {
+		return nil, err
+	}
+	return append(cands, debugBins...), nil
+}
+
+// unitBinaries reads the bininfo.json of units and returns the binaries that
+// keep accepts, with the artifact key of each as its source.
+func (p *Publisher) unitBinaries(ctx context.Context, prpa buildrepo.Prpa, units []string, keep func(bininfo.BinInfo) bool) ([]Binary, error) {
+	var out []Binary
 	for _, u := range units {
 		prefix := buildrepo.ArtifactPrefix(prpa, u)
 		raw, err := p.Store.ReadObject(ctx, prefix+bininfo.FileName)
@@ -306,12 +345,12 @@ func (p *Publisher) candidates(ctx context.Context, prpa buildrepo.Prpa, idx *bu
 			return nil, fmt.Errorf("%s%s: %w", prefix, bininfo.FileName, err)
 		}
 		for _, b := range list {
-			if classifyBinary(b) == SubRepoDebug {
-				cands = append(cands, Binary{BinInfo: b, Source: prefix + b.Filename})
+			if keep(b) {
+				out = append(out, Binary{BinInfo: b, Source: prefix + b.Filename})
 			}
 		}
 	}
-	return cands, nil
+	return out, nil
 }
 
 // emit announces the publication. The repository is already switched when it

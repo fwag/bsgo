@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/openSUSE/bsgo/pkg/proto/v1"
+	"github.com/openSUSE/bsgo/pkg/bininfo"
 	"github.com/openSUSE/bsgo/pkg/publisher"
 	"github.com/openSUSE/bsgo/pkg/scheduler/buildrepo"
+	"github.com/openSUSE/bsgo/pkg/storage"
+	"github.com/openSUSE/bsgo/pkg/updateinfo"
 )
 
 type harness struct {
@@ -362,7 +364,7 @@ func TestPublishEnrichesStandardRepository(t *testing.T) {
 	h.pub.ModifyRepo = mr
 	h.pub.Enrich = func(context.Context, buildrepo.Prpa) (publisher.Enrichment, error) {
 		return publisher.Enrichment{
-			Advisories:    []v1.Advisory{{ID: "SUSE-2026-1", Title: "fix", Type: "security"}},
+			Updates:       []updateinfo.Update{{ID: "SUSE-2026-1", Title: "fix", Type: "security"}},
 			AppStreamData: []byte("<components/>"),
 		}, nil
 	}
@@ -472,5 +474,86 @@ func TestPublishSameFileNameFromSeveralUnits(t *testing.T) {
 				t.Errorf("conflict does not name the kept binary: %+v", res.Conflicts[0])
 			}
 		})
+	}
+}
+
+// frozen simulates a finished patchinfo build: the copied RPMs and the
+// bininfo.json under the patchinfo unit's prefix, nothing in the index.
+func (h *harness) frozen(t *testing.T, unit string, rpms ...rpmSpec) {
+	t.Helper()
+	prefix := buildrepo.ArtifactPrefix(testPrpa, unit)
+	var infos []bininfo.BinInfo
+	for _, r := range rpms {
+		h.store.Set(prefix+r.filename(), r.body())
+		infos = append(infos, r.info())
+	}
+	raw, err := bininfo.Marshal(infos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.Set(prefix+bininfo.FileName, raw)
+}
+
+func TestPublishIncludesFrozenPatchinfoBinaries(t *testing.T) {
+	h := newHarness(t, publishAll)
+	h.pub.Enrich = func(context.Context, buildrepo.Prpa) (publisher.Enrichment, error) {
+		return publisher.Enrichment{Patchinfos: []string{"patchinfo.1"}}, nil
+	}
+	// bash was rebuilt to 5.3 after the patchinfo froze 5.2 and its source package.
+	h.idx.builds(t, h.store, testPrpa, "bash", rpmx("bash", "5.3"))
+	h.frozen(t, "patchinfo.1", rpmx("bash", "5.2"), rpmSpec{name: "bash", version: "5.2", release: "1.1", arch: "src"})
+	res := h.publish(t)
+	want := []string{"bash-5.2-1.1.x86_64.rpm", "bash-5.3-1.1.x86_64.rpm"}
+	if got := names(primaryOf(t, h.store, stdPrefix)); !reflect.DeepEqual(got, want) {
+		t.Errorf("publish lists %v, want the frozen and the current binary %v (the source package stays out)", got, want)
+	}
+	if len(res.Conflicts) != 0 {
+		t.Errorf("conflicts %v", res.Conflicts)
+	}
+}
+
+func TestPublishRejectsAPatchinfoWithoutBininfo(t *testing.T) {
+	h := newHarness(t, publishAll)
+	h.pub.Enrich = func(context.Context, buildrepo.Prpa) (publisher.Enrichment, error) {
+		return publisher.Enrichment{Patchinfos: []string{"patchinfo.gone"}}, nil
+	}
+	h.idx.builds(t, h.store, testPrpa, "bash", rpmx("bash", "5.3"))
+	if _, err := h.pub.Publish(context.Background(), testPrpa); err == nil {
+		t.Error("a succeeded patchinfo without its artifacts must fail the publish")
+	}
+}
+
+type captureStates struct{ hashes []string }
+
+func (c *captureStates) SetPrpaState(_ context.Context, st *storage.PrpaState) error {
+	if st.State == storage.RepoPublished {
+		c.hashes = append(c.hashes, st.IndexHash)
+	}
+	return nil
+}
+
+func TestPublishedStateHashFollowsTheUpdateinfo(t *testing.T) {
+	h := newHarness(t, publishAll)
+	states := &captureStates{}
+	h.pub.States = states
+	digest := ""
+	h.pub.Enrich = func(context.Context, buildrepo.Prpa) (publisher.Enrichment, error) {
+		return publisher.Enrichment{StateDigest: digest}, nil
+	}
+	h.idx.builds(t, h.store, testPrpa, "bash", rpmx("bash", "5.3"))
+	h.publish(t)
+	digest = "d1"
+	h.publish(t)
+	digest = "d2"
+	h.publish(t)
+	if len(states.hashes) != 3 || states.hashes[0] == states.hashes[1] || states.hashes[1] == states.hashes[2] {
+		t.Fatalf("hashes %v: want a different hash whenever the updateinfo changes", states.hashes)
+	}
+	idx, err := h.idx.Index(context.Background(), testPrpa)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states.hashes[0] != idx.Hash || states.hashes[1] != buildrepo.StateHash(idx.Hash, "d1") {
+		t.Errorf("hashes %v, index %s", states.hashes, idx.Hash)
 	}
 }

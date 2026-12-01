@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/openSUSE/bsgo/pkg/dispatcher"
 	"github.com/openSUSE/bsgo/pkg/dod"
+	"github.com/openSUSE/bsgo/pkg/patchinfo/builder"
 	v1 "github.com/openSUSE/bsgo/pkg/proto/v1"
 	natsqueue "github.com/openSUSE/bsgo/pkg/queue/nats"
 	"github.com/openSUSE/bsgo/pkg/recipe/fetch"
@@ -149,7 +150,9 @@ func startChecker(ctx context.Context, cfg ServerConfig, nc *nats.Conn, js jetst
 		Store: store, Recipes: &fetch.Fetcher{Cache: recipeCache}, Indexes: reader,
 		DoD:  dod.NewRepoCache(nil, blobs, store, dod.RepoCacheConfig{TTL: cfg.DoDRepomdTTL}),
 		Sink: sink,
-		Logf: func(format string, args ...any) { logf("CHECKER", format, args...) },
+		// Patchinfo units are built here, without a worker (plan 08, D4).
+		Patchinfo: &builder.Builder{Store: blobs, Notify: natsNotifier{nc: nc}.RepoChanged},
+		Logf:      func(format string, args ...any) { logf("CHECKER", format, args...) },
 	})
 	runner := &coord.Runner{
 		Coord: coordinator, Owner: owner, Debounce: cfg.CheckerDebounce, MaxDelay: 10 * cfg.CheckerDebounce,

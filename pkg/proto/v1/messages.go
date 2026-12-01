@@ -354,37 +354,6 @@ type WorkerHardware struct {
 	CPUFeatures       []string `json:"cpu_features"`
 }
 
-// Advisory defines an errata or security advisory for updateinfo.xml (e.g. for zypper patch / zypper cve).
-type Advisory struct {
-	ID          string            `json:"id"`
-	Title       string            `json:"title"`
-	Severity    string            `json:"severity,omitempty"` // "low", "moderate", "important", "critical"
-	Type        string            `json:"type"`               // "security", "bugfix", "enhancement"
-	Description string            `json:"description,omitempty"`
-	IssuedDate  string            `json:"issued_date,omitempty"`
-	Release     string            `json:"release,omitempty"`
-	References  []AdvisoryRef     `json:"references,omitempty"`
-	Packages    []AdvisoryPackage `json:"packages,omitempty"`
-}
-
-// AdvisoryRef represents a reference URL (e.g. CVE or Bugzilla) for an advisory.
-type AdvisoryRef struct {
-	Type  string `json:"type"` // "cve", "bugzilla", "issue"
-	ID    string `json:"id"`
-	Href  string `json:"href"`
-	Title string `json:"title,omitempty"`
-}
-
-// AdvisoryPackage represents a package version contained in an errata advisory.
-type AdvisoryPackage struct {
-	Name     string `json:"name"`
-	Epoch    string `json:"epoch,omitempty"`
-	Version  string `json:"version"`
-	Release  string `json:"release"`
-	Arch     string `json:"arch"`
-	Filename string `json:"filename"`
-}
-
 type PublicationEvent struct {
 	EventID       string   `json:"event_id"`
 	Project       string   `json:"project"`

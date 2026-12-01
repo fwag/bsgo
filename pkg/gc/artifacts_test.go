@@ -458,3 +458,24 @@ func TestPlanWarningsAreSorted(t *testing.T) {
 		t.Errorf("warnings %v", w)
 	}
 }
+
+// A patchinfo unit is a known package that has no entry in the index: its
+// frozen RPMs are live through its bininfo.json, while a copy dropped from
+// the snapshot goes after the grace period. Its metadata files always stay.
+func TestPlanArtifactGCKeepsPatchinfoSnapshot(t *testing.T) {
+	pi := "artifacts/p/standard/x86_64/patchinfo.1/"
+	e := newArtEnv(t, "patch", "patchinfo.1")
+	e.index(testPrpa, "h", unitDir+"patch-2-2.x86_64.rpm")
+	e.put(unitDir+"patch-2-2.x86_64.rpm", 2*day)
+	e.bininfo(unitDir, 2*day, "patch-2-2.x86_64.rpm")
+	// the snapshot froze patch-1 although patch was rebuilt to patch-2
+	e.put(pi+"patch-1-1.x86_64.rpm", 20*day)
+	e.put(pi+"patch-0-1.x86_64.rpm", 20*day)
+	e.bininfo(pi, 3*day, "patch-1-1.x86_64.rpm")
+	e.put(pi+"updateinfo.xml", 20*day)
+	e.put(pi+"snapshot.json", 20*day)
+	got := deleted(e.plan(gc.Options{Grace: day}))
+	if want := []string{pi + "patch-0-1.x86_64.rpm"}; !sameSet(got, want) {
+		t.Errorf("delete %v, want %v", got, want)
+	}
+}

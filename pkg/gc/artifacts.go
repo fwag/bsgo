@@ -31,6 +31,8 @@ var metadataFiles = map[string]struct{}{
 	"_slsa_provenance.json": {},
 	"_statistics":           {},
 	"build.log":             {},
+	"updateinfo.xml":        {}, // patchinfo units
+	"snapshot.json":         {},
 }
 
 // Refs computes what the build repository indexes reference. Entry lists are

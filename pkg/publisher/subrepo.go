@@ -31,7 +31,7 @@ type generated struct {
 	repoFile string
 }
 
-func (p *Publisher) publishSubRepo(ctx context.Context, tmp string, prpa buildrepo.Prpa, sr SubRepoType, bins []Binary) (*SubRepoResult, error) {
+func (p *Publisher) publishSubRepo(ctx context.Context, tmp string, prpa buildrepo.Prpa, sr SubRepoType, bins []Binary, enr Enrichment) (*SubRepoResult, error) {
 	prefix := SubRepoS3Prefix(prpa.Project, prpa.Repo, prpa.Arch, sr)
 	work := filepath.Join(tmp, string(sr))
 	listing, err := listRepo(ctx, p.Store, prefix)
@@ -42,7 +42,7 @@ func (p *Publisher) publishSubRepo(ctx context.Context, tmp string, prpa buildre
 	if err != nil {
 		return nil, err
 	}
-	gen, err := p.generateWithFallback(ctx, work, prpa, sr, bins, old)
+	gen, err := p.generateWithFallback(ctx, work, prpa, sr, bins, old, enr)
 	if err != nil {
 		return nil, err
 	}
@@ -67,19 +67,19 @@ func (p *Publisher) publishSubRepo(ctx context.Context, tmp string, prpa buildre
 // metadata. The result is verified against the expected checksums, so if the
 // old metadata was incomplete or inconsistent in a way createrepo_c cannot
 // cope with, it generates again from the RPM files alone.
-func (p *Publisher) generateWithFallback(ctx context.Context, work string, prpa buildrepo.Prpa, sr SubRepoType, bins []Binary, old oldRepodata) (*generated, error) {
-	gen, err := p.generate(ctx, work, prpa, sr, bins, old)
+func (p *Publisher) generateWithFallback(ctx context.Context, work string, prpa buildrepo.Prpa, sr SubRepoType, bins []Binary, old oldRepodata, enr Enrichment) (*generated, error) {
+	gen, err := p.generate(ctx, work, prpa, sr, bins, old, enr)
 	if err == nil || !old.usable() || ctx.Err() != nil {
 		return gen, err
 	}
-	gen, err2 := p.generate(ctx, work, prpa, sr, bins, oldRepodata{})
+	gen, err2 := p.generate(ctx, work, prpa, sr, bins, oldRepodata{}, enr)
 	if err2 != nil {
 		return nil, errors.Join(err, err2)
 	}
 	return gen, nil
 }
 
-func (p *Publisher) generate(ctx context.Context, work string, prpa buildrepo.Prpa, sr SubRepoType, bins []Binary, old oldRepodata) (*generated, error) {
+func (p *Publisher) generate(ctx context.Context, work string, prpa buildrepo.Prpa, sr SubRepoType, bins []Binary, old oldRepodata, enr Enrichment) (*generated, error) {
 	pkgDir, outDir := filepath.Join(work, "pkgs"), filepath.Join(work, "out")
 	for _, d := range []string{pkgDir, outDir} {
 		if err := os.RemoveAll(d); err != nil {
@@ -109,7 +109,7 @@ func (p *Publisher) generate(ctx context.Context, work string, prpa buildrepo.Pr
 		return nil, fmt.Errorf("metadata generation failed: %w", err)
 	}
 	repodata := filepath.Join(outDir, "repodata")
-	if err := p.enrich(ctx, repodata, work, prpa, sr); err != nil {
+	if err := p.enrich(ctx, repodata, work, enr, sr); err != nil {
 		return nil, err
 	}
 	if err := verifyRepodata(repodata, want); err != nil {
@@ -167,15 +167,8 @@ func fileSHA256(file string) (string, error) {
 
 // enrich injects updateinfo and AppStream metadata into the standard
 // sub-repository.
-func (p *Publisher) enrich(ctx context.Context, repodata, work string, prpa buildrepo.Prpa, sr SubRepoType) error {
-	if p.Enrich == nil || sr != SubRepoStandard {
-		return nil
-	}
-	enr, err := p.Enrich(ctx, prpa)
-	if err != nil {
-		return fmt.Errorf("loading metadata enrichment: %w", err)
-	}
-	if enr.Empty() {
+func (p *Publisher) enrich(ctx context.Context, repodata, work string, enr Enrichment, sr SubRepoType) error {
+	if sr != SubRepoStandard || enr.Empty() {
 		return nil
 	}
 	mr := p.ModifyRepo

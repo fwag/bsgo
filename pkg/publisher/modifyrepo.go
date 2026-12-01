@@ -2,14 +2,13 @@ package publisher
 
 import (
 	"context"
-	"encoding/xml"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
-	v1 "github.com/openSUSE/bsgo/pkg/proto/v1"
+	"github.com/openSUSE/bsgo/pkg/updateinfo"
 )
 
 // ModifyRepoOptions parameters for modifyrepo_c execution.
@@ -56,145 +55,6 @@ func (e *RealModifyRepoExecutor) Run(ctx context.Context, opts ModifyRepoOptions
 	return nil
 }
 
-// UpdateInfoXML represents the root <updates> container for RPM-MD errata.
-type UpdateInfoXML struct {
-	XMLName xml.Name    `xml:"updates"`
-	Updates []UpdateXML `xml:"update"`
-}
-
-// UpdateXML represents an individual <update> element in updateinfo.xml.
-type UpdateXML struct {
-	From        string           `xml:"from,attr"`
-	Status      string           `xml:"status,attr"`
-	Type        string           `xml:"type,attr"`
-	Version     string           `xml:"version,attr"`
-	ID          string           `xml:"id"`
-	Title       string           `xml:"title"`
-	Severity    string           `xml:"severity,omitempty"`
-	Release     string           `xml:"release,omitempty"`
-	Issued      UpdateIssuedXML  `xml:"issued"`
-	Description string           `xml:"description"`
-	References  *UpdateRefsXML   `xml:"references,omitempty"`
-	PkgList     UpdatePkgListXML `xml:"pkglist"`
-}
-
-// UpdateIssuedXML captures the issuance date attribute.
-type UpdateIssuedXML struct {
-	Date string `xml:"date,attr"`
-}
-
-// UpdateRefsXML wraps external advisory references (CVEs, bugs).
-type UpdateRefsXML struct {
-	References []UpdateRefXML `xml:"reference"`
-}
-
-// UpdateRefXML represents a single <reference> entry.
-type UpdateRefXML struct {
-	Href  string `xml:"href,attr"`
-	ID    string `xml:"id,attr"`
-	Title string `xml:"title,attr,omitempty"`
-	Type  string `xml:"type,attr"`
-}
-
-// UpdatePkgListXML wraps package collection entries.
-type UpdatePkgListXML struct {
-	Collection UpdateCollectionXML `xml:"collection"`
-}
-
-// UpdateCollectionXML contains the affected package list.
-type UpdateCollectionXML struct {
-	Packages []UpdatePackageXML `xml:"package"`
-}
-
-// UpdatePackageXML defines a package affected by the update.
-type UpdatePackageXML struct {
-	Arch     string `xml:"arch,attr"`
-	Epoch    string `xml:"epoch,attr,omitempty"`
-	Name     string `xml:"name,attr"`
-	Release  string `xml:"release,attr"`
-	Version  string `xml:"version,attr"`
-	Filename string `xml:"filename"`
-}
-
-// GenerateUpdateInfoXML generates well-formed updateinfo.xml bytes from advisories.
-func GenerateUpdateInfoXML(advisories []v1.Advisory) ([]byte, error) {
-	root := UpdateInfoXML{
-		Updates: make([]UpdateXML, 0, len(advisories)),
-	}
-
-	for _, a := range advisories {
-		root.Updates = append(root.Updates, buildUpdateXML(a))
-	}
-
-	data, err := xml.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("failed marshalling updateinfo xml: %w", err)
-	}
-
-	header := []byte(xml.Header)
-	return append(header, data...), nil
-}
-
-func buildUpdateXML(a v1.Advisory) UpdateXML {
-	status := "stable"
-	uType := a.Type
-	if uType == "" {
-		uType = "security"
-	}
-
-	issued := a.IssuedDate
-	if issued == "" {
-		issued = "0"
-	}
-
-	u := UpdateXML{
-		From:        "bsgo",
-		Status:      status,
-		Type:        uType,
-		Version:     "2.0",
-		ID:          a.ID,
-		Title:       a.Title,
-		Severity:    a.Severity,
-		Release:     a.Release,
-		Issued:      UpdateIssuedXML{Date: issued},
-		Description: a.Description,
-	}
-
-	if len(a.References) > 0 {
-		refs := make([]UpdateRefXML, 0, len(a.References))
-		for _, r := range a.References {
-			refs = append(refs, UpdateRefXML{
-				Href:  r.Href,
-				ID:    r.ID,
-				Title: r.Title,
-				Type:  r.Type,
-			})
-		}
-		u.References = &UpdateRefsXML{References: refs}
-	}
-
-	var pkgs []UpdatePackageXML
-	for _, p := range a.Packages {
-		epoch := p.Epoch
-		if epoch == "" {
-			epoch = "0"
-		}
-		pkgs = append(pkgs, UpdatePackageXML{
-			Arch:     p.Arch,
-			Epoch:    epoch,
-			Name:     p.Name,
-			Release:  p.Release,
-			Version:  p.Version,
-			Filename: p.Filename,
-		})
-	}
-	u.PkgList = UpdatePkgListXML{
-		Collection: UpdateCollectionXML{Packages: pkgs},
-	}
-
-	return u
-}
-
 func checkFileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
@@ -204,8 +64,16 @@ func checkFileExists(path string) bool {
 // updateinfo.xml and an AppStream catalog.
 type Enrichment struct {
 	// ID names the temporary files; it defaults to "md".
-	ID            string
-	Advisories    []v1.Advisory
+	ID string
+	// Updates are the <update> entries of repodata/updateinfo.xml; the
+	// publisher strips the OBS internal fields (updateinfo.ForPublish).
+	Updates []updateinfo.Update
+	// Patchinfos are the patchinfo units whose frozen binaries are published
+	// next to the current ones (OBS links them into :repo).
+	Patchinfos []string
+	// StateDigest condenses the updateinfo for the repository state hash
+	// (patchinfo.StateDigest); empty when the repository has none.
+	StateDigest   string
 	AppStreamData []byte
 	AppStreamPath string
 }
@@ -219,7 +87,7 @@ func (e Enrichment) id() string {
 
 // Empty reports whether there is nothing to inject.
 func (e Enrichment) Empty() bool {
-	return len(e.Advisories) == 0 && len(e.AppStreamData) == 0 && e.AppStreamPath == ""
+	return len(e.Updates) == 0 && len(e.AppStreamData) == 0 && e.AppStreamPath == ""
 }
 
 // EnrichMetadata injects updateinfo and appstream metadata into repodata via modifyrepo_c.
@@ -240,14 +108,11 @@ func EnrichMetadata(ctx context.Context, executor ModifyRepoExecutor, repodataDi
 }
 
 func injectUpdateInfo(ctx context.Context, executor ModifyRepoExecutor, repodataDir string, req Enrichment, workDir string) error {
-	if len(req.Advisories) == 0 {
+	updates, _ := updateinfo.ForPublish(req.Updates)
+	if len(updates) == 0 {
 		return nil
 	}
-
-	xmlData, err := GenerateUpdateInfoXML(req.Advisories)
-	if err != nil {
-		return err
-	}
+	xmlData := updateinfo.Marshal(updates)
 
 	tmpFile := filepath.Join(workDir, fmt.Sprintf("updateinfo-%s.xml", req.id()))
 	if err := os.WriteFile(tmpFile, xmlData, 0600); err != nil {
