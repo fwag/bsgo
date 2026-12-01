@@ -242,3 +242,37 @@ func TestSwapBuildRepoIndex(t *testing.T) {
 		t.Error("an incomplete pointer must be rejected")
 	}
 }
+
+func TestUpsertBuildStatesKeepsProgressedJob(t *testing.T) {
+	tests := []struct {
+		name, stored, storedJob, next, nextJob, want string
+	}{
+		{"building stays", storage.StateBuilding, "j1", storage.StateScheduled, "j1", storage.StateBuilding},
+		{"succeeded stays", storage.StateSucceeded, "j1", storage.StateScheduled, "j1", storage.StateSucceeded},
+		{"new job wins", storage.StateBuilding, "j1", storage.StateScheduled, "j2", storage.StateScheduled},
+		{"same job forward", storage.StateScheduled, "j1", storage.StateScheduled, "j1", storage.StateScheduled},
+		{"other state wins", storage.StateBuilding, "j1", storage.StateFailed, "j1", storage.StateFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := storage.NewMemoryStore()
+			ctx := context.Background()
+			row := func(state, job string) *storage.PackageBuildState {
+				return &storage.PackageBuildState{Project: "p", Repo: "r", Arch: "a", Package: "x", State: state, JobID: job}
+			}
+			if err := s.UpsertBuildState(ctx, row(tt.stored, tt.storedJob)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.UpsertBuildStates(ctx, []*storage.PackageBuildState{row(tt.next, tt.nextJob)}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.GetBuildState(ctx, "p", "r", "a", "x", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.State != tt.want {
+				t.Errorf("state %s, want %s", got.State, tt.want)
+			}
+		})
+	}
+}

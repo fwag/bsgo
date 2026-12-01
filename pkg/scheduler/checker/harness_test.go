@@ -82,6 +82,9 @@ type recordingSink struct {
 	seen      map[string]bool
 	resent    int
 	cancelled []string
+	// onEmit, when set, runs after a job was recorded, like the dispatcher
+	// handing the job to a worker while the pass is still running.
+	onEmit func(*checker.JobSpec)
 }
 
 func (s *recordingSink) Emit(_ context.Context, j *checker.JobSpec) error {
@@ -96,6 +99,9 @@ func (s *recordingSink) Emit(_ context.Context, j *checker.JobSpec) error {
 	}
 	s.seen[j.JobID] = true
 	s.jobs = append(s.jobs, j)
+	if s.onEmit != nil {
+		s.onEmit(j)
+	}
 	return nil
 }
 

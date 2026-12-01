@@ -34,6 +34,15 @@ const upsertBuildStateSQL = `
 		versrel = COALESCE(NULLIF(EXCLUDED.versrel, ''), package_build_state.versrel),
 		updated_at = NOW()`
 
+// upsertBuildStatesSQL is the checker's batch write. Like upsertBuildStateSQL,
+// but it leaves a row alone when it would go back to scheduled for the job it
+// already tracks in a later state: job states are monotonic, and the batch
+// was decided on rows read before concurrent status updates.
+const upsertBuildStatesSQL = upsertBuildStateSQL + `
+	WHERE NOT (EXCLUDED.state = 'scheduled' AND EXCLUDED.job_id <> ''
+		AND package_build_state.job_id = EXCLUDED.job_id
+		AND package_build_state.state IN ('dispatching', 'building', 'signing', 'finished', 'succeeded', 'failed'))`
+
 func upsertBuildStateArgs(st *storage.PackageBuildState) ([]any, error) {
 	var blocked []byte
 	if st.Blocked != nil {
@@ -117,7 +126,7 @@ func (s *PostgresStore) UpsertBuildStates(ctx context.Context, states []*storage
 		if err != nil {
 			return err
 		}
-		batch.Queue(upsertBuildStateSQL, args...)
+		batch.Queue(upsertBuildStatesSQL, args...)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for range states {

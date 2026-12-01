@@ -20,8 +20,12 @@ func (ps *pass) emitAndStore() error {
 		return err
 	}
 	sink := ps.c.d.Sink
+	moved, err := ps.movedOn()
+	if err != nil {
+		return err
+	}
 	for _, d := range ps.out.list {
-		if d.job == nil {
+		if d.job == nil || moved[d.unit.name] {
 			continue
 		}
 		if err := sink.Emit(ps.ctx, d.job); err != nil {
@@ -40,6 +44,33 @@ func (ps *pass) emitAndStore() error {
 		}
 	}
 	return ps.clearForced()
+}
+
+// movedOn returns the units whose job already left the scheduled state while
+// the pass was running. The pass works on the states it read at its start, and
+// a pass takes long: a resent job whose row meanwhile became dispatching,
+// building or finished must not be emitted again, or the dispatcher, which
+// forgets finished jobs, would build the same job ID a second time.
+func (ps *pass) movedOn() (map[string]bool, error) {
+	list, err := ps.c.d.Store.ListBuildStates(ps.ctx, ps.prpa.Project,
+		storage.BuildStateFilter{Repo: ps.prpa.Repo, Arch: ps.prpa.Arch})
+	if err != nil {
+		return nil, fmt.Errorf("list build states: %w", err)
+	}
+	jobs := map[string]string{}
+	for _, d := range ps.out.list {
+		if d.job != nil {
+			jobs[d.unit.name] = d.job.JobID
+		}
+	}
+	moved := map[string]bool{}
+	for _, st := range list {
+		name := unitKey(st.Package, st.Flavor)
+		if id, ok := jobs[name]; ok && storage.JobProgressed(st, id) {
+			moved[name] = true
+		}
+	}
+	return moved, nil
 }
 
 // changedRows returns the rows that differ from the stored ones. Unchanged

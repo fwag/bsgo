@@ -243,3 +243,31 @@ func TestPostgresSwapBuildRepoIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresBatchKeepsProgressedJob(t *testing.T) {
+	store, prj := newCheckerStore(t)
+	ctx := context.Background()
+	row := func(state, job string) *storage.PackageBuildState {
+		return &storage.PackageBuildState{Project: prj, Repo: "std", Arch: "x86_64", Package: "a", State: state, JobID: job}
+	}
+	tests := []struct{ stored, next, nextJob, want string }{
+		{storage.StateBuilding, storage.StateScheduled, "j1", storage.StateBuilding},
+		{storage.StateBuilding, storage.StateScheduled, "j2", storage.StateScheduled},
+		{storage.StateScheduled, storage.StateScheduled, "j2", storage.StateScheduled},
+	}
+	for _, tt := range tests {
+		if err := store.UpsertBuildState(ctx, row(tt.stored, "j1")); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpsertBuildStates(ctx, []*storage.PackageBuildState{row(tt.next, tt.nextJob)}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.GetBuildState(ctx, prj, "std", "x86_64", "a", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != tt.want {
+			t.Errorf("stored %s then %s/%s: got %s, want %s", tt.stored, tt.next, tt.nextJob, got.State, tt.want)
+		}
+	}
+}

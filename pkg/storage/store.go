@@ -537,6 +537,21 @@ func buildStateKey(st *PackageBuildState) string {
 	return strings.Join([]string{st.Project, st.Repo, st.Arch, st.Package, st.Flavor}, "\x00")
 }
 
+// JobProgressed reports whether the stored row st already tracks job jobID
+// beyond the scheduled state (dispatching, building, signing, finished,
+// succeeded or failed). The state of one job only moves forward: a write that
+// would put such a row back to scheduled for the same job is stale.
+func JobProgressed(st *PackageBuildState, jobID string) bool {
+	if st == nil || jobID == "" || st.JobID != jobID {
+		return false
+	}
+	switch st.State {
+	case StateDispatching, StateBuilding, StateSigning, StateFinished, StateSucceeded, StateFailed:
+		return true
+	}
+	return false
+}
+
 // ValidateBuildState checks the invariants every store enforces on a row.
 func ValidateBuildState(st *PackageBuildState) error {
 	if st.Project == "" || st.Repo == "" || st.Arch == "" || st.Package == "" {
@@ -577,6 +592,11 @@ func (s *MemoryStore) UpsertBuildStates(_ context.Context, states []*PackageBuil
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, st := range states {
+		// A checker pass decided on rows it read earlier; it must not move a
+		// job back to scheduled that a worker status already advanced.
+		if st.State == StateScheduled && JobProgressed(s.states[buildStateKey(st)], st.JobID) {
+			continue
+		}
 		s.upsertLocked(st)
 	}
 	return nil
