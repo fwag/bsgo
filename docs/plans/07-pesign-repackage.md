@@ -40,7 +40,8 @@ follow-up build or `_projectcert.crt` handling.
   UTCTime for 1950-2049 else GeneralizedTime; SPKI rsaEncryption; extensions
   in this order: basicConstraints (critical, CA:FALSE, empty SEQUENCE),
   subjectKeyIdentifier = SHA-1 of the RSAPublicKey DER, authorityKeyIdentifier
-  keyid = same, keyUsage (critical, bits 0 and 5: digitalSignature +
+  keyid = same (bsgo uses the leftmost 160 bits of SHA-256 instead, RFC 7093,
+  because gosec rejects SHA-1 without a suppression), keyUsage (critical, bits 0 and 5: digitalSignature +
   keyCertSign, `03 02 02 84`), extendedKeyUsage (non-critical, codeSigning
   1.3.6.1.5.5.7.3.3); signature BIT STRING, RSA signature zero-padded to a
   multiple of 16 bytes. bsgo deviation (D2): the serial is derived from the

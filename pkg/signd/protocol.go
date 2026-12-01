@@ -28,6 +28,7 @@ var handlers = map[string]handler{
 	"PUBKEY":  {1, "PUBKEY <enckey>", runPubKey},
 	"EXTEND":  {2, "EXTEND <enckey> <days>", runExtend},
 	"TRAILER": {4, "TRAILER <enckey> <hashalgo> <sigtype> <created-unix>", runTrailer},
+	"CERT":    {1, "CERT <enckey>", runCert},
 	"RAWSIGN": {3, "RAWSIGN <enckey> <hashalgo> <hexdigest>", runRawSign},
 	"SIGN":    {6, "SIGN <enckey> <hashalgo> <hexdigest> <sigtype> <created-unix> <armor|binary>", runSign},
 }
@@ -235,3 +236,11 @@ func runRawSign(e *SignEngine, args []string) ([]string, error) {
 }
 
 var errEmptyResponse = errors.New("empty response from signd")
+
+func runCert(e *SignEngine, args []string) ([]string, error) {
+	pem, err := e.Certificate(args[0], time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return []string{hex.EncodeToString(pem)}, nil
+}

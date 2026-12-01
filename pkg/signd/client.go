@@ -134,3 +134,9 @@ func (c *Client) SignDigest(ctx context.Context, encryptedKey string, p SignPara
 func (c *Client) SignRaw(ctx context.Context, encryptedKey, hashAlgo string, digest []byte) ([]byte, error) {
 	return hexResult(c.call(ctx, fmt.Sprintf("RAWSIGN %s %s %s", encryptedKey, hashAlgo, hex.EncodeToString(digest))))
 }
+
+// Certificate returns the PEM encoded self-signed X.509 certificate of the
+// stored key (what obs-signd's "sign -C" prints).
+func (c *Client) Certificate(ctx context.Context, encryptedKey string) ([]byte, error) {
+	return hexResult(c.call(ctx, "CERT "+encryptedKey))
+}

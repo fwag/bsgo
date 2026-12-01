@@ -44,6 +44,7 @@ type Daemon interface {
 	SignatureTrailer(ctx context.Context, encryptedKey string, p signd.SignParams) ([]byte, error)
 	SignDigest(ctx context.Context, encryptedKey string, p signd.SignParams, digest []byte, armored bool) ([]byte, error)
 	SignRaw(ctx context.Context, encryptedKey, hashAlgo string, digest []byte) ([]byte, error)
+	Certificate(ctx context.Context, encryptedKey string) ([]byte, error)
 }
 
 // KeyStore persists project keys. storage.Store implements it.
@@ -72,6 +73,16 @@ type Signer struct {
 	store  KeyStore
 	cfg    Config
 	mu     sync.Mutex // serializes key creation and extension per process
+
+	certMu sync.Mutex
+	certs  map[certKey][]byte
+}
+
+// certKey identifies a cached certificate: the certificate of a key only
+// changes when the key is extended, which changes the expiry.
+type certKey struct {
+	fingerprint string
+	expires     int64
 }
 
 // New returns a Signer.
@@ -85,7 +96,7 @@ func New(daemon Daemon, store KeyStore, cfg Config) *Signer {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Signer{daemon: daemon, store: store, cfg: cfg}
+	return &Signer{daemon: daemon, store: store, cfg: cfg, certs: map[certKey][]byte{}}
 }
 
 // ProjectChain returns the project and its parent namespaces, most specific
@@ -269,6 +280,32 @@ func (s *Signer) SignRaw(ctx context.Context, project, flavor, hashAlgo string, 
 		return nil, "", err
 	}
 	return sig, key.Fingerprint, nil
+}
+
+// SSLCert returns the PEM encoded X.509 certificate of the key that signs
+// project (the _projectcert.crt of OBS builds, "sign -C"), with key
+// inheritance and autoextension as ResolveKey. It is cached per key
+// fingerprint and expiry. It also returns the key fingerprint.
+func (s *Signer) SSLCert(ctx context.Context, project, flavor string) (certPEM []byte, fingerprint string, err error) {
+	key, err := s.ResolveKey(ctx, project, flavor)
+	if err != nil {
+		return nil, "", err
+	}
+	ck := certKey{fingerprint: key.Fingerprint, expires: key.ExpiresAt.Unix()}
+	s.certMu.Lock()
+	cached, ok := s.certs[ck]
+	s.certMu.Unlock()
+	if ok {
+		return append([]byte(nil), cached...), key.Fingerprint, nil
+	}
+	certPEM, err = s.daemon.Certificate(ctx, key.EncryptedPrivateKey)
+	if err != nil {
+		return nil, "", fmt.Errorf("creating certificate for %s: %w", key.ProjectName, err)
+	}
+	s.certMu.Lock()
+	s.certs[ck] = certPEM
+	s.certMu.Unlock()
+	return append([]byte(nil), certPEM...), key.Fingerprint, nil
 }
 
 // SignStream hashes the document read from r together with the signature

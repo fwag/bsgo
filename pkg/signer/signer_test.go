@@ -3,6 +3,8 @@ package signer_test
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"slices"
 	"strings"
@@ -272,5 +274,91 @@ func TestSignStreamBinaryAndHashes(t *testing.T) {
 	}
 	if _, err := f.signer.SignStream(ctx, "p", "", bytes.NewReader(data), signer.DigestRequest{Hash: "md5"}); err == nil {
 		t.Error("md5 accepted")
+	}
+}
+
+func (d *localDaemon) Certificate(_ context.Context, enc string) ([]byte, error) {
+	return d.e.Certificate(enc, time.Now())
+}
+
+func TestSSLCert(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, signer.Config{}, "SUSE:SLFO:1.2", "SUSE:SLFO:1.2:Update")
+	tests := []struct {
+		name, project, flavor, wantCN string
+	}{
+		{"own key", "SUSE:SLFO:1.2", "", "SUSE:SLFO:1.2 OBS Project"},
+		{"inherited from parent", "SUSE:SLFO:1.2:Update", "", "SUSE:SLFO:1.2 OBS Project"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pemBytes, fp, err := f.signer.SSLCert(ctx, tt.project, tt.flavor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			block, _ := pem.Decode(pemBytes)
+			if block == nil {
+				t.Fatalf("not PEM: %q", pemBytes)
+			}
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cert.Subject.CommonName != tt.wantCN {
+				t.Fatalf("CN = %q, want %q", cert.Subject.CommonName, tt.wantCN)
+			}
+			if len(fp) != 40 {
+				t.Fatalf("fingerprint %q", fp)
+			}
+		})
+	}
+}
+
+func TestSSLCertCachedUntilExtended(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, signer.Config{}, "demo")
+	calls := 0
+	counting := &certCounter{localDaemon: f.daemon, calls: &calls}
+	s := signer.New(counting, f.store, signer.Config{})
+	first, _, err := s.SSLCert(ctx, "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := s.SSLCert(ctx, "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || !bytes.Equal(first, second) {
+		t.Fatalf("signd asked %d times for an unchanged key", calls)
+	}
+	first[0] = 'X' // callers must not be able to corrupt the cache
+	if again, _, _ := s.SSLCert(ctx, "demo", ""); again[0] == 'X' {
+		t.Fatal("cache returns shared memory")
+	}
+	if _, err := s.ExtendKey(ctx, "demo", "", 900); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SSLCert(ctx, "demo", ""); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("extended key asked %d times, want a fresh certificate", calls)
+	}
+}
+
+type certCounter struct {
+	*localDaemon
+	calls *int
+}
+
+func (c *certCounter) Certificate(ctx context.Context, enc string) ([]byte, error) {
+	*c.calls++
+	return c.localDaemon.Certificate(ctx, enc)
+}
+
+func TestSSLCertNoKey(t *testing.T) {
+	f := newFixture(t, signer.Config{NoAutoCreate: true}, "demo")
+	if _, _, err := f.signer.SSLCert(context.Background(), "demo", ""); !errors.Is(err, signer.ErrNoKey) {
+		t.Fatalf("err = %v, want ErrNoKey", err)
 	}
 }

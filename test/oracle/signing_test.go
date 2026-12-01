@@ -115,3 +115,7 @@ func TestGPGVerifiesRepomdSignature(t *testing.T) {
 		t.Fatalf("gpg accepted a tampered repomd.xml:\n%s", out)
 	}
 }
+
+func (d inProcessSignd) Certificate(_ context.Context, enc string) ([]byte, error) {
+	return d.e.Certificate(enc, time.Now())
+}

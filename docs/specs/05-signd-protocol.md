@@ -69,6 +69,7 @@ hex encoded. A connection may carry several commands; `QUIT` closes it.
 | `TRAILER <enckey> <hashalgo> <sigtype> <created-unix>` | trailer (hex) |
 | `SIGN <enckey> <hashalgo> <hexdigest> <sigtype> <created-unix> <armor\|binary>` | signature (hex) |
 | `RAWSIGN <enckey> <hashalgo> <hexdigest>` | signature (hex) |
+| `CERT <enckey>` | PEM certificate (hex) |
 | `PING` | `PONG bsgo-signd ready` |
 | `QUIT` | `BYE` |
 
@@ -90,6 +91,24 @@ raw signature like `bs_signer:dsse_sign`. `hashalgo` is `sha256`, `sha384` or
 `SIGN`, signd signs the digest it is given. Verification: `rsa.VerifyPKCS1v15`
 with the RSA public key inside the OpenPGP public key.
 
+`CERT` returns the self-signed X.509 certificate of a key as obs-signd's
+`sign -C` prints it (PEM, hex encoded in the reply). It is the
+`_projectcert.crt` that pesign-obs-integration embeds and checks raw RSA
+signatures against (plan 07). The layout mirrors obs-sign `x509.c`: v3,
+sha256WithRSAEncryption, issuer = subject = CN (user ID without the email,
+at most 63 bytes) and emailAddress as two RDNs, validity from the user ID
+self-signature creation (at most now) to the key expiry, extensions
+basicConstraints (critical, CA:FALSE), subjectKeyIdentifier,
+authorityKeyIdentifier, keyUsage (critical, digitalSignature + keyCertSign),
+extendedKeyUsage codeSigning, signature zero padded to a multiple of 16
+bytes. Differences from `sign -C`: the serial is the OpenPGP fingerprint with
+the top two bits of the first byte forced to `01` (deterministic, unchanged by
+`EXTEND`) instead of random, and the key identifiers are the leftmost 160 bits
+of SHA-256 of the RSAPublicKey (RFC 7093 method 1) instead of SHA-1. Keys
+without expiry, expired keys and non-RSA keys are refused. As with
+`PUBKEY`, no document is involved: signd only signs the TBS certificate with the
+project key.
+
 Client flow for a detached signature:
 
 ```
@@ -108,6 +127,10 @@ SIGN enckey sha256 digest 0 1763200000 armor -> signature
 - `Trailer` and `SignDigest` are the low-level calls for `bsgo-sign-helper`.
 - `SignRaw(ctx, project, flavor, hashalgo, digest)` returns the raw RSA
   signature and the key fingerprint (DSSE).
+- `SSLCert(ctx, project, flavor)` returns the PEM certificate of the signing
+  key and its fingerprint (key inheritance and autoextension as for signing,
+  cached per fingerprint and expiry, so it changes only when the key is
+  extended).
 - `ResolveKey`, `ExtendKey` for key management.
 
 Key inheritance follows `bs_signer:getsignkey`: the project, then its parent

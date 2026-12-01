@@ -251,3 +251,7 @@ func TestProvenanceNoKey(t *testing.T) {
 		t.Error("provenance of an unsigned project was modified")
 	}
 }
+
+func (d engineDaemon) Certificate(_ context.Context, enc string) ([]byte, error) {
+	return d.e.Certificate(enc, time.Now())
+}
