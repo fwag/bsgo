@@ -48,8 +48,13 @@ func (s *ProcessSandbox) collectKVMArtifacts(ctx context.Context, buildRoot, job
 		return &ExecutionResult{ExitCode: 1}, err
 	}
 
+	patterns := kvmArtifactPatterns(buildRoot)
+	if job.Followup != nil || collectsOther(job) {
+		// pesign-repackage leaves debuginfo, debugsource and -32bit RPMs here.
+		patterns = append(patterns, filepath.Join(buildRoot, otherDir, "*.rpm"))
+	}
 	var artifacts []v1.ChrootRPM
-	for _, p := range kvmArtifactPatterns(buildRoot) {
+	for _, p := range patterns {
 		arts := collectRPMsFromPattern(p, pkgDir, job.Project, job.Package, "extracted KVM artifact", w)
 		artifacts = append(artifacts, arts...)
 	}
@@ -73,6 +78,12 @@ func (s *ProcessSandbox) collectKVMArtifacts(ctx context.Context, buildRoot, job
 // them as one bininfo.json next to the artifacts. Any extraction failure fails
 // the job: an RPM without a trustworthy index entry must not be published.
 func (s *ProcessSandbox) uploadBinInfo(ctx context.Context, job *v1.BuildJob, pkgDir, target, arch string, artifacts []v1.ChrootRPM, w io.Writer) error {
+	return s.uploadBinInfoTo(ctx, pkgDir, artifactPrefix(job, target, arch), artifacts, w)
+}
+
+// uploadBinInfoTo is uploadBinInfo for an explicit object key prefix (the
+// follow-up staging prefix differs from the unit prefix).
+func (s *ProcessSandbox) uploadBinInfoTo(ctx context.Context, pkgDir, prefix string, artifacts []v1.ChrootRPM, w io.Writer) error {
 	var paths []string
 	for _, a := range artifacts {
 		if strings.HasSuffix(a.Filename, ".rpm") {
@@ -97,7 +108,7 @@ func (s *ProcessSandbox) uploadBinInfo(ctx context.Context, job *v1.BuildJob, pk
 	if s.S3Storage == nil {
 		return nil
 	}
-	key := artifactPrefix(job, target, arch) + bininfo.FileName
+	key := prefix + bininfo.FileName
 	if err := s.S3Storage.UploadFile(ctx, local, key); err != nil {
 		return fmt.Errorf("failed uploading %s to S3: %w", bininfo.FileName, err)
 	}
@@ -151,6 +162,13 @@ func (s *ProcessSandbox) collectRPMArtifacts(ctx context.Context, rpmTopDir, job
 
 func finalizeBuildArtifacts(pkgDir string, job *v1.BuildJob, artifacts []v1.ChrootRPM, w io.Writer, start time.Time) (*ExecutionResult, error) {
 	statement := v1.GenerateSLSAProvenance(job, artifacts, "bsgo-worker", start, time.Now())
+	return finalizeWithStatement(pkgDir, job, artifacts, statement, w, start)
+}
+
+// finalizeWithStatement writes the given provenance statement as
+// _slsa_provenance.json and returns the result with the artifacts and the
+// provenance file.
+func finalizeWithStatement(pkgDir string, job *v1.BuildJob, artifacts []v1.ChrootRPM, statement *v1.InTotoStatement, w io.Writer, start time.Time) (*ExecutionResult, error) {
 	if provJSON, err := json.MarshalIndent(statement, "", "  "); err == nil {
 		provDest := filepath.Clean(filepath.Join(pkgDir, "_slsa_provenance.json"))
 		// #nosec G703 -- provenance written into validated job packages directory
@@ -305,14 +323,22 @@ func (s *ProcessSandbox) publishHermeticResults(ctx context.Context, buildRoot, 
 	if s.S3Storage == nil {
 		return failed(errors.New("buildinfo job needs an object store to deliver its results"))
 	}
+	others, err := stageOtherFiles(job, buildRoot, pkgDir, w)
+	if err != nil {
+		return failed(err)
+	}
 	// A successful build without binary packages (a test-only flavor) is a
 	// success as in OBS: it keeps its logs and provenance and integrates no
 	// binaries, so the previous binaries of the unit leave the build repository.
-	prefix := artifactPrefix(job, target, arch)
-	if err := s.uploadBinInfo(ctx, job, pkgDir, target, arch, artifacts, w); err != nil {
+	prefix := resultPrefix(job, target, arch, others)
+	if err := s.uploadBinInfoTo(ctx, pkgDir, prefix, artifacts, w); err != nil {
 		return failed(err)
 	}
-	res, err := finalizeBuildArtifacts(pkgDir, job, artifacts, w, start)
+	statement, err := s.provenanceFor(ctx, job, artifacts, start)
+	if err != nil {
+		return failed(err)
+	}
+	res, err := finalizeWithStatement(pkgDir, job, artifacts, statement, w, start)
 	if err != nil {
 		return failed(err)
 	}
@@ -320,15 +346,16 @@ func (s *ProcessSandbox) publishHermeticResults(ctx context.Context, buildRoot, 
 	if err != nil {
 		return failed(err)
 	}
-	files := append(res.Artifacts, extras...)
-	for i := range files {
-		files[i].S3Key = prefix + files[i].Filename
-		if files[i].Filename == bininfo.FileName {
-			continue // already uploaded by uploadBinInfo
+	files := append(append(res.Artifacts, extras...), others...)
+	if hasRSASign(others) {
+		bj, err := stageBuildJob(job, pkgDir)
+		if err != nil {
+			return failed(err)
 		}
-		if err := s.S3Storage.UploadFile(ctx, filepath.Join(pkgDir, files[i].Filename), files[i].S3Key); err != nil {
-			return failed(fmt.Errorf("uploading %s: %w", files[i].Filename, err))
-		}
+		files = append(files, bj)
+	}
+	if err := s.uploadResultFiles(ctx, pkgDir, prefix, files); err != nil {
+		return failed(err)
 	}
 	fmt.Fprintf(w, "[%s] bsgo-worker: uploaded %d result files to s3://%s/%s\n",
 		time.Now().Format("15:04:05"), len(files), s.S3Storage.Bucket(), prefix)
@@ -337,4 +364,19 @@ func (s *ProcessSandbox) publishHermeticResults(ctx context.Context, buildRoot, 
 	res.Meta = job.BuildInfo.Meta
 	res.Release = job.BuildInfo.Release
 	return res, nil
+}
+
+// uploadResultFiles uploads files from pkgDir below prefix and records the
+// key in each. bininfo.json is uploaded by uploadBinInfoTo already.
+func (s *ProcessSandbox) uploadResultFiles(ctx context.Context, pkgDir, prefix string, files []v1.ChrootRPM) error {
+	for i := range files {
+		files[i].S3Key = prefix + files[i].Filename
+		if files[i].Filename == bininfo.FileName {
+			continue
+		}
+		if err := s.S3Storage.UploadFile(ctx, filepath.Join(pkgDir, files[i].Filename), files[i].S3Key); err != nil {
+			return fmt.Errorf("uploading %s: %w", files[i].Filename, err)
+		}
+	}
+	return nil
 }

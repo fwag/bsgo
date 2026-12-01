@@ -59,7 +59,14 @@ func (s *ProcessSandbox) setupKVMSources(ctx context.Context, job *v1.BuildJob, 
 	}
 
 	if job.Source.GitURL != "" {
-		return checkoutGitSources(ctx, job, sourcesDir, w)
+		specFile, commit, err = checkoutGitSources(ctx, job, sourcesDir, w)
+		if err != nil {
+			return "", "", err
+		}
+		if err := writeProjectCert(sourcesDir, specFile, job.BuildInfo, w); err != nil {
+			return "", "", err
+		}
+		return specFile, commit, nil
 	}
 
 	srcDir, specName := findPackageSources(job.Package, job.Source.RecipePath)
