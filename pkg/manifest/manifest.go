@@ -690,6 +690,21 @@ type PackageManifest struct {
 	Source        PackageSource  `yaml:"source"`
 	Build         PackageBuild   `yaml:"build,omitempty"`
 	Resources     ResourceLimits `yaml:"resources,omitempty"`
+	// Patchinfo marks the package as an OBS patchinfo (plan 08): it has no
+	// recipe and no pinned commit, and is built by the scheduler itself.
+	Patchinfo *Patchinfo `yaml:"patchinfo,omitempty"`
+}
+
+// Patchinfo is the source of a patchinfo package.
+type Patchinfo struct {
+	// Tree is the git tree id of the patchinfo directory: its source identity
+	// (OBS srcmd5, obs-scm-bridge subdir revision). It is not the project
+	// commit, which changes with every import.
+	Tree string `yaml:"tree"`
+	// Path is the directory of the patchinfo in the project git (source.git).
+	Path string `yaml:"path"`
+	// XML is the verbatim _patchinfo, parsed with package patchinfo.
+	XML string `yaml:"xml"`
 }
 
 type PackageInfo struct {
@@ -783,6 +798,23 @@ func ParsePackage(data []byte) (*PackageManifest, error) {
 	if err := constraints.ValidateSandbox(pkg.Build.Constraints.Sandbox); err != nil {
 		return nil, fmt.Errorf("build.constraints.sandbox: %w", err)
 	}
+	if err := pkg.Patchinfo.validate(pkg.Source.Commit); err != nil {
+		return nil, err
+	}
 
 	return &pkg, nil
+}
+
+// validate checks a patchinfo block (nil is valid): it needs a tree id, a
+// path and the XML, and excludes a pinned recipe commit.
+func (pi *Patchinfo) validate(commit string) error {
+	switch {
+	case pi == nil:
+		return nil
+	case pi.Tree == "" || pi.Path == "" || pi.XML == "":
+		return errors.New("patchinfo needs tree, path and xml")
+	case commit != "":
+		return errors.New("a patchinfo package cannot have source.commit")
+	}
+	return nil
 }
