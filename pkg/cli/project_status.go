@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 	"time"
@@ -280,27 +279,12 @@ func buildingSeconds(st *storage.PackageBuildState, now time.Time) int64 {
 	return int64(max(now.Sub(st.UpdatedAt), 0) / time.Second)
 }
 
-func statusLine(sb io.Writer, label string, n int, color string) {
-	fmt.Fprintf(sb, "  • %-20s %s\n", label, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(color)).Render(fmt.Sprintf("%d", n)))
-}
-
 func formatProjectStatusHuman(res *ProjectStatusResult, view statusView) string {
 	var sb strings.Builder
 	sb.WriteString(titleStyle.Render(fmt.Sprintf("📦 Project Status: %s", res.Project)) + "\n\n")
 
-	sb.WriteString(lipgloss.NewStyle().Bold(true).Render("Summary:") + "\n")
-	fmt.Fprintf(&sb, "  • %-20s %s\n", "Source packages:", lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("%d", res.TotalPackages)))
-	fmt.Fprintf(&sb, "  • %-20s %s\n", "Build units:", lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("%d", res.TotalUnits)))
-	statusLine(&sb, "Succeeded:", res.Succeeded, "#04B575")
-	statusLine(&sb, "Currently Building:", res.Building, "#00BFFF")
-	statusLine(&sb, "Failed:", res.Failed, "#FF3333")
-	statusLine(&sb, "Unresolvable:", res.Unresolvable, "#E5C07B")
-	statusLine(&sb, "Scheduled:", res.Pending, "#FFA500")
-	statusLine(&sb, "Dispatching:", res.Dispatching, "#FFA500")
-	statusLine(&sb, "Blocked:", res.Counts[storage.StateBlocked], "#C678DD")
-	statusLine(&sb, "Broken:", res.Counts[storage.StateBroken], "#FF3333")
-	statusLine(&sb, "Excluded:", res.Counts[storage.StateExcluded], "#808080")
-	statusLine(&sb, "Disabled:", res.Counts[storage.StateDisabled], "#808080")
+	fmt.Fprintf(&sb, "%-17s %s\n", "Source packages:", lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("%d", res.TotalPackages)))
+	fmt.Fprintf(&sb, "%-17s %s\n", "Build units:", lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("%d", res.TotalUnits)))
 
 	writePerRepository(&sb, res.PerRepository)
 	writeRepositories(&sb, res.Repositories)
@@ -312,22 +296,93 @@ func formatProjectStatusHuman(res *ProjectStatusResult, view statusView) string 
 	return sb.String()
 }
 
-// writePerRepository prints the unit counts of every repository and
-// architecture, omitting states without units.
+// statusColumnOrder is the left-to-right order of the state columns of the
+// per-repository table: outcomes first, then the pipeline from scheduled to
+// finished, then the states that never build.
+var statusColumnOrder = []string{
+	storage.StateSucceeded, storage.StateFailed, storage.StateUnresolvable, storage.StateBlocked,
+	storage.StateBroken, storage.StateScheduled, storage.StateDispatching, storage.StateBuilding,
+	storage.StateSigning, storage.StateFinished, storage.StateExcluded, storage.StateDisabled,
+}
+
+// writePerRepository prints one table of build units: a row per repository
+// and architecture, a column per state that has units in any row, a TOTAL
+// column and a TOTAL row.
 func writePerRepository(sb *strings.Builder, rows []RepoCountsEntry) {
 	if len(rows) == 0 {
 		return
 	}
-	sb.WriteString("\n" + lipgloss.NewStyle().Bold(true).Render("Build units per repository:") + "\n")
-	for _, r := range rows {
-		parts := []string{}
-		for _, state := range storage.ValidBuildStates {
-			if n := r.Counts[state]; n > 0 {
-				parts = append(parts, fmt.Sprintf("%d %s", n, state))
+	cols := []string{}
+	for _, state := range statusColumnOrder {
+		for _, r := range rows {
+			if r.Counts[state] > 0 {
+				cols = append(cols, state)
+				break
 			}
 		}
-		fmt.Fprintf(sb, "  • %s/%s: %s of %d units\n", r.Repo, r.Arch, strings.Join(parts, ", "), r.TotalUnits)
 	}
+	header := append([]string{"REPO/ARCH"}, cols...)
+	header = append(header, "TOTAL")
+	table := [][]string{header}
+	totals := make([]int, len(cols)+1)
+	for _, r := range rows {
+		line := []string{r.Repo + "/" + r.Arch}
+		for i, state := range cols {
+			line = append(line, cellCount(r.Counts[state]))
+			totals[i] += r.Counts[state]
+		}
+		line = append(line, fmt.Sprintf("%d", r.TotalUnits))
+		totals[len(cols)] += r.TotalUnits
+		table = append(table, line)
+	}
+	last := []string{"TOTAL"}
+	for _, n := range totals {
+		last = append(last, fmt.Sprintf("%d", n))
+	}
+	table = append(table, last)
+	sb.WriteString("\n" + formatTable(table) + "\n")
+}
+
+// cellCount renders a table count, a dash for zero.
+func cellCount(n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// formatTable aligns rows into columns: the first left, the others right.
+// The first row is the header and the last one the totals, both set off by a rule.
+func formatTable(table [][]string) string {
+	width := make([]int, len(table[0]))
+	for _, row := range table {
+		for i, c := range row {
+			width[i] = max(width[i], len(c))
+		}
+	}
+	var sb strings.Builder
+	rule := 0
+	for _, w := range width {
+		rule += w + 2
+	}
+	for ri, row := range table {
+		if ri == len(table)-1 && ri > 1 {
+			sb.WriteString(strings.Repeat("-", rule-2) + "\n")
+		}
+		for i, c := range row {
+			pad := strings.Repeat(" ", width[i]-len(c))
+			if i == 0 {
+				sb.WriteString(c + pad)
+				continue
+			}
+			sb.WriteString("  " + pad + c)
+		}
+		sb.WriteString("\n")
+		if ri == 0 {
+			sb.WriteString(strings.Repeat("-", rule-2) + "\n")
+		}
+	}
+	return strings.TrimRight(sb.String(), "\n")
 }
 
 func writeRepositories(sb *strings.Builder, repos []RepoStateEntry) {

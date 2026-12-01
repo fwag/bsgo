@@ -1,22 +1,14 @@
 📦 Project Status: p
                     
 
-Summary:
-  • Source packages:     4
-  • Build units:         4
-  • Succeeded:           2
-  • Currently Building:  0
-  • Failed:              0
-  • Unresolvable:        0
-  • Scheduled:           0
-  • Dispatching:         1
-  • Blocked:             1
-  • Broken:              0
-  • Excluded:            0
-  • Disabled:            0
+Source packages:  4
+Build units:      4
 
-Build units per repository:
-  • standard/x86_64: 1 dispatching, 2 succeeded, 1 blocked of 4 units
+REPO/ARCH        succeeded  blocked  dispatching  TOTAL
+-------------------------------------------------------
+standard/x86_64          2        1            1      4
+-------------------------------------------------------
+TOTAL                    2        1            1      4
 
 Repositories:
   • standard/aarch64: published

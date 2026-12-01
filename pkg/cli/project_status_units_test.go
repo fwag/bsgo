@@ -44,11 +44,11 @@ func TestProjectStatusUnits(t *testing.T) {
 		wantHuman []string
 	}{
 		{"all", storage.BuildStateFilter{}, 7, map[string]int{"standard/i586": 4, "standard/x86_64": 3},
-			[]string{"Source packages:     2", "Build units:         7", "standard/i586: 2 succeeded, 1 failed, 1 excluded of 4 units"}},
+			[]string{"Source packages:  2", "Build units:      7", "standard/i586", "standard/x86_64", "TOTAL"}},
 		{"arch", storage.BuildStateFilter{Arch: "x86_64"}, 3, map[string]int{"standard/x86_64": 3},
-			[]string{"Build units:         3", "standard/x86_64: 2 succeeded, 1 failed of 3 units"}},
+			[]string{"Build units:      3", "standard/x86_64", "TOTAL"}},
 		{"state", storage.BuildStateFilter{State: storage.StateExcluded}, 1, map[string]int{"standard/i586": 1},
-			[]string{"standard/i586: 1 excluded of 1 units"}},
+			[]string{"standard/i586", "excluded"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
